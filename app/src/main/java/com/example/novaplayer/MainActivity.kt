@@ -79,8 +79,8 @@ class MainActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private var playerContainer: FrameLayout? = null
     private var playerView: PlayerView? = null
-    private var playerTitleView: TextView? = null
     private var playerSpinner: ProgressBar? = null
+    private var miniCloseBtn: TextView? = null
     private var currentPlayingItem: MediaContent? = null
     private var isFullscreen = false
     private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1036,26 +1036,23 @@ class MainActivity : AppCompatActivity() {
         playerView = pv
         box.addView(pv, matchParams())
 
-        // Top Overlay: Movie/Channel Name + Close '✕'
-        val topOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0x88000000.toInt())
-            setPadding(dp(14), dp(8), dp(12), dp(8))
-        }
-        val titleTv = TextView(this).apply {
-            text = currentPlayingItem?.name ?: ""
-            textSize = 14f
+        // Small close button ONLY for inline mini-player (completely hidden in fullscreen, no top black bar)
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            isFocusable = true
+            background = focusableCardBg(0x991C1C1E.toInt(), 8)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            visibility = if (isFullscreen) View.GONE else View.VISIBLE
+            setOnClickListener { stopInlinePlayer() }
         }
-        playerTitleView = titleTv
-        val closeBtn = makeRemoteIconButton("✕") { stopInlinePlayer() }
-        topOverlay.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        topOverlay.addView(closeBtn)
-        box.addView(topOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        miniCloseBtn = closeBtn
+        box.addView(closeBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(8)
+            rightMargin = dp(8)
+        })
 
         // Center Buffering Spinner
         val spinner = ProgressBar(this).apply { visibility = View.GONE }
@@ -1095,6 +1092,16 @@ class MainActivity : AppCompatActivity() {
         box.addView(rightControls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
             bottomMargin = dp(42)
             rightMargin = dp(10)
+        })
+
+        // Auto-hide custom pills together with ExoPlayer controls for 100% clean picture
+        pv.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            rightControls.visibility = visibility
+            if (!isFullscreen) {
+                closeBtn.visibility = visibility
+            } else {
+                closeBtn.visibility = View.GONE
+            }
         })
 
         return box
@@ -1191,7 +1198,6 @@ class MainActivity : AppCompatActivity() {
         store.addContinueWatching(portal.id, item)
 
         playerContainer?.visibility = View.VISIBLE
-        playerTitleView?.text = item.name
         playerSpinner?.visibility = View.VISIBLE
 
         thread {
@@ -1249,14 +1255,15 @@ class MainActivity : AppCompatActivity() {
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
+            miniCloseBtn?.visibility = View.GONE
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
-            // Hide status bar & bottom/side navigation buttons completely
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
             box.requestFocus()
         } else {
-            // Restore system bars when returning to portrait list
+            WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(WindowInsetsCompat.Type.systemBars())
             fullscreenContainer.removeAllViews()
             fullscreenContainer.visibility = View.GONE

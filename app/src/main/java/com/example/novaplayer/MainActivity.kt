@@ -20,14 +20,19 @@ import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -101,6 +106,12 @@ class MainActivity : AppCompatActivity() {
         store = AppStore(this)
         window.statusBarColor = cBg
         window.navigationBarColor = cBg
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         rootFrame = FrameLayout(this).apply { setBackgroundColor(cBg) }
         contentContainer = FrameLayout(this)
@@ -1025,11 +1036,12 @@ class MainActivity : AppCompatActivity() {
         playerView = pv
         box.addView(pv, matchParams())
 
+        // Top Overlay: Movie/Channel Name + Close '✕'
         val topOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0x66000000)
-            setPadding(dp(12), dp(6), dp(10), dp(6))
+            setBackgroundColor(0x88000000.toInt())
+            setPadding(dp(14), dp(8), dp(12), dp(8))
         }
         val titleTv = TextView(this).apply {
             text = currentPlayingItem?.name ?: ""
@@ -1045,55 +1057,127 @@ class MainActivity : AppCompatActivity() {
         topOverlay.addView(closeBtn)
         box.addView(topOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
+        // Center Buffering Spinner
         val spinner = ProgressBar(this).apply { visibility = View.GONE }
         playerSpinner = spinner
         box.addView(spinner, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
 
+        // Bottom-Right Controls: Audio Language + Subtitles + Zoom (Fit/Fill/Zoom) + Fullscreen '⛶'
         val rightControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val zoomBtn = TextView(this).apply {
-            text = resizeLabel(currentResizeMode)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            isFocusable = true
-            background = focusableCardBg(0x991C1C1E.toInt(), 8)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            setOnClickListener {
-                currentResizeMode = when (currentResizeMode) {
-                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                }
-                playerView?.resizeMode = currentResizeMode
-                text = resizeLabel(currentResizeMode)
+        val audioBtn = makePlayerPillButton("🔊 Audio") {
+            showTrackSelectionDialog(C.TRACK_TYPE_AUDIO, "Select Audio Language")
+        }
+        val subBtn = makePlayerPillButton("💬 Sub") {
+            showTrackSelectionDialog(C.TRACK_TYPE_TEXT, "Select Subtitles")
+        }
+        val zoomBtn = makePlayerPillButton(resizeLabel(currentResizeMode)) { view ->
+            currentResizeMode = when (currentResizeMode) {
+                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
             }
+            playerView?.resizeMode = currentResizeMode
+            (view as TextView).text = resizeLabel(currentResizeMode)
+        }
+        val fsBtn = makePlayerPillButton("⛶") {
+            toggleFullscreen(!isFullscreen)
         }
 
-        val fsBtn = TextView(this).apply {
-            text = "⛶"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            isFocusable = true
-            background = focusableCardBg(0x991C1C1E.toInt(), 8)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            setOnClickListener { toggleFullscreen(!isFullscreen) }
-        }
-
-        rightControls.addView(zoomBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            rightMargin = dp(6)
-        })
+        rightControls.addView(audioBtn, pillMargin())
+        rightControls.addView(subBtn, pillMargin())
+        rightControls.addView(zoomBtn, pillMargin())
         rightControls.addView(fsBtn)
 
         box.addView(rightControls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = dp(36)
-            rightMargin = dp(8)
+            bottomMargin = dp(42)
+            rightMargin = dp(10)
         })
 
         return box
+    }
+
+    private fun makePlayerPillButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 12f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.WHITE)
+        isFocusable = true
+        background = focusableCardBg(0xAA1C1C1E.toInt(), 8)
+        setPadding(dp(9), dp(6), dp(9), dp(6))
+        setOnClickListener { onClick(this) }
+    }
+
+    private fun pillMargin() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { rightMargin = dp(6) }
+
+    private fun showTrackSelectionDialog(trackType: Int, dialogTitle: String) {
+        val exo = player ?: return
+        val tracks = exo.currentTracks
+
+        data class TrackChoice(
+            val label: String,
+            val group: androidx.media3.common.Tracks.Group?,
+            val trackIndex: Int,
+            val isSelected: Boolean
+        )
+
+        val choices = mutableListOf<TrackChoice>()
+        if (trackType == C.TRACK_TYPE_TEXT) {
+            val isDisabled = exo.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+            choices.add(TrackChoice("Off (No Subtitles)", null, -1, isDisabled))
+        }
+
+        for (group in tracks.groups) {
+            if (group.type == trackType) {
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSupported(i)) continue
+                    val fmt = group.getTrackFormat(i)
+                    val langCode = fmt.language ?: ""
+                    val langDisplay = if (langCode.isNotBlank() && langCode != "und") {
+                        Locale(langCode).getDisplayLanguage(Locale.ENGLISH).replaceFirstChar { it.uppercase() }
+                    } else ""
+                    val rawLabel = fmt.label ?: ""
+                    val finalName = listOf(langDisplay, rawLabel)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" • ")
+                        .ifBlank { "Track ${choices.size + 1}" }
+                    choices.add(TrackChoice(finalName, group, i, group.isTrackSelected(i)))
+                }
+            }
+        }
+
+        if (choices.isEmpty() || (trackType == C.TRACK_TYPE_TEXT && choices.size == 1)) {
+            toast(if (trackType == C.TRACK_TYPE_AUDIO) "Only 1 audio track available in this stream" else "No subtitles available in this stream")
+            return
+        }
+
+        val labels = choices.map { it.label }.toTypedArray()
+        val checkedIndex = choices.indexOfFirst { it.isSelected }.coerceAtLeast(0)
+
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(dialogTitle)
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                val chosen = choices[which]
+                val builder = exo.trackSelectionParameters.buildUpon()
+                if (chosen.group == null) {
+                    builder.setTrackTypeDisabled(trackType, true)
+                } else {
+                    builder.setTrackTypeDisabled(trackType, false)
+                    builder.setOverrideForType(TrackSelectionOverride(chosen.group.mediaTrackGroup, chosen.trackIndex))
+                }
+                exo.trackSelectionParameters = builder.build()
+                toast("Selected: ${chosen.label}")
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun resizeLabel(mode: Int): String = when (mode) {
@@ -1158,14 +1242,22 @@ class MainActivity : AppCompatActivity() {
     private fun toggleFullscreen(enable: Boolean) {
         val box = playerContainer ?: return
         isFullscreen = enable
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+
         if (enable) {
             (box.parent as? ViewGroup)?.removeView(box)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+            // Hide status bar & bottom/side navigation buttons completely
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
             box.requestFocus()
         } else {
+            // Restore system bars when returning to portrait list
+            insetsController.show(WindowInsetsCompat.Type.systemBars())
             fullscreenContainer.removeAllViews()
             fullscreenContainer.visibility = View.GONE
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

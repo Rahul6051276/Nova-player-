@@ -13,6 +13,8 @@ data class PortalProfile(
     val type: PortalType,
     val url: String,
     val mac: String = "",
+    val deviceId1: String = "",
+    val deviceId2: String = "",
     val username: String = "",
     val password: String = "",
     val expiry: String = "Active"
@@ -71,6 +73,8 @@ class AppStore(context: Context) {
                     type = PortalType.valueOf(o.getString("type")),
                     url = o.getString("url"),
                     mac = o.optString("mac", ""),
+                    deviceId1 = o.optString("deviceId1", ""),
+                    deviceId2 = o.optString("deviceId2", ""),
                     username = o.optString("username", ""),
                     password = o.optString("password", ""),
                     expiry = o.optString("expiry", "Active")
@@ -89,6 +93,8 @@ class AppStore(context: Context) {
                 put("type", p.type.name)
                 put("url", p.url)
                 put("mac", p.mac)
+                put("deviceId1", p.deviceId1)
+                put("deviceId2", p.deviceId2)
                 put("username", p.username)
                 put("password", p.password)
                 put("expiry", p.expiry)

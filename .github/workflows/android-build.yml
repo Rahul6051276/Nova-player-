@@ -33,16 +33,14 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
 
-      - name: Build release APK (unsigned)
-        run: gradle --no-daemon assembleRelease
+      - name: Rename APK to Nova-Player
+        run: cp app/build/outputs/apk/debug/app-debug.apk Nova-Player.apk
 
       - name: Upload APK files as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: NovaPlayer-APKs
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release-unsigned.apk
+          name: Nova-Player-APK
+          path: Nova-Player.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -51,7 +49,5 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Nova Player v1.0.${{ github.run_number }}
-          files: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/release/app-release-unsigned.apk
+          files: Nova-Player.apk
           generate_release_notes: true

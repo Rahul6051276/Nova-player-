@@ -15,7 +15,8 @@ class PortalClient {
         return when (portal.type) {
             PortalType.STALKER -> {
                 ensureStalkerToken(portal)
-                val profileJson = stalkerGet(portal, "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250")
+                val devParams = buildDeviceIdParams(portal)
+                val profileJson = stalkerGet(portal, "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250$devParams")
                 val js = JSONObject(profileJson).optJSONObject("js")
                 val expire = js?.optString("expire_billing_date", "")?.ifBlank { js.optString("tariff_expired_date", "") } ?: ""
                 if (expire.isNotBlank() && expire != "null" && expire != "0000-00-00 00:00:00") "Subscription active until $expire" else "Connected • Stalker Portal"
@@ -126,7 +127,7 @@ class PortalClient {
                             MediaContent(
                                 id = "${seriesItem.id}_$epNum",
                                 number = epNum,
-                                name = "${seriesItem.name} - Episode $epNum",
+                                name = "${seriesItem.name} - Episode$epNum",
                                 streamUrl = "",
                                 cmd = o.optString("cmd"),
                                 logo = seriesItem.logo,
@@ -256,10 +257,11 @@ class PortalClient {
     private fun ensureStalkerToken(portal: PortalProfile) {
         if (stalkerToken.isNotBlank() && resolvedPortalEndpoint.isNotBlank()) return
         val base = normalizeBaseUrl(portal.url)
+        val devParams = buildDeviceIdParams(portal)
         val candidates = if (base.endsWith(".php", true)) listOf(base) else listOf("$base/server/load.php", "$base/portal.php", "$base/c/server/load.php")
         for (ep in candidates) {
             try {
-                val res = rawRequest("$ep?type=stb&action=handshake&token=&JsHttpRequest=1-xml", portal.mac, "")
+                val res = rawRequest("$ep?type=stb&action=handshake&token=$devParams&JsHttpRequest=1-xml", portal.mac, "")
                 val tok = JSONObject(res).optJSONObject("js")?.optString("token", "") ?: ""
                 if (tok.isNotBlank()) {
                     resolvedPortalEndpoint = ep
@@ -269,6 +271,13 @@ class PortalClient {
             } catch (_: Exception) {}
         }
         resolvedPortalEndpoint = candidates.first()
+    }
+
+    private fun buildDeviceIdParams(portal: PortalProfile): String {
+        val sb = StringBuilder()
+        if (portal.deviceId1.isNotBlank()) sb.append("&device_id=").append(enc(portal.deviceId1.trim()))
+        if (portal.deviceId2.isNotBlank()) sb.append("&device_id2=").append(enc(portal.deviceId2.trim()))
+        return sb.toString()
     }
 
     private fun stalkerGet(portal: PortalProfile, query: String): String {

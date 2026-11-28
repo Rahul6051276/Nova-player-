@@ -11,27 +11,57 @@ class PortalClient {
     private var stalkerToken: String = ""
     private var resolvedPortalEndpoint: String = ""
 
-    fun connectAndFetchExpiry(portal: PortalProfile): String {
+    fun verifyAndConnect(portal: PortalProfile): String {
+        stalkerToken = ""
+        resolvedPortalEndpoint = ""
         return when (portal.type) {
             PortalType.STALKER -> {
-                ensureStalkerToken(portal)
+                ensureStalkerToken(portal, forceRefresh = true)
                 val devParams = buildDeviceIdParams(portal)
-                val profileJson = stalkerGet(portal, "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250$devParams")
-                val js = JSONObject(profileJson).optJSONObject("js")
-                val expire = js?.optString("expire_billing_date", "")?.ifBlank { js.optString("tariff_expired_date", "") } ?: ""
-                if (expire.isNotBlank() && expire != "null" && expire != "0000-00-00 00:00:00") "Subscription active until $expire" else "Connected • Stalker Portal"
+                val profileJson = stalkerGet(
+                    portal,
+                    "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&stb_type=MAG250$devParams"
+                )
+                val root = JSONObject(profileJson)
+                val js = root.optJSONObject("js")
+                    ?: throw Exception("Portal rejected MAC or Device ID")
+                val msg = js.optString("msg", "")
+                if (msg.contains("blocked", true) || msg.contains("denied", true) || msg.contains("not found", true)) {
+                    throw Exception("Access denied: $msg")
+                }
+                val expire = js.optString("expire_billing_date", "")
+                    .ifBlank { js.optString("tariff_expired_date", "") }
+                if (expire.isNotBlank() && expire != "null" && expire != "0000-00-00 00:00:00") {
+                    "Subscription active until $expire"
+                } else {
+                    "Connected • Stalker Portal"
+                }
             }
             PortalType.XTREAM -> {
                 val base = normalizeBaseUrl(portal.url)
                 val raw = httpGet("$base/player_api.php?username=${enc(portal.username)}&password=${enc(portal.password)}")
                 val user = JSONObject(raw).optJSONObject("user_info")
-                val exp = user?.optString("exp_date", "")?.toLongOrNull()
+                    ?: throw Exception("Invalid Xtream server response")
+                if (user.optInt("auth", 0) != 1) {
+                    throw Exception("Invalid username or password")
+                }
+                val status = user.optString("status", "Active")
+                if (!status.equals("Active", true)) {
+                    throw Exception("Account status: $status")
+                }
+                val exp = user.optString("exp_date", "").toLongOrNull()
                 if (exp != null && exp > 0) {
                     val date = java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date(exp * 1000L))
                     "Subscription active until $date"
-                } else "Connected • Xtream Codes"
+                } else {
+                    "Connected • Xtream Codes"
+                }
             }
-            PortalType.M3U -> "M3U Playlist Ready"
+            PortalType.M3U -> {
+                val items = parseM3u(httpGet(portal.url))
+                if (items.isEmpty()) throw Exception("No playable channels found in M3U")
+                "Connected • ${items.size} channels"
+            }
         }
     }
 
@@ -39,7 +69,7 @@ class PortalClient {
         val list = mutableListOf(CategoryItem("ALL", "ALL", section))
         when (portal.type) {
             PortalType.STALKER -> {
-                ensureStalkerToken(portal)
+                ensureStalkerToken(portal, forceRefresh = false)
                 val query = when (section) {
                     ContentSection.LIVE -> "type=itv&action=get_genres"
                     ContentSection.VOD -> "type=vod&action=get_categories"
@@ -113,7 +143,7 @@ class PortalClient {
             }
             return out
         } else if (portal.type == PortalType.STALKER) {
-            ensureStalkerToken(portal)
+            ensureStalkerToken(portal, forceRefresh = false)
             val raw = stalkerGet(portal, "type=series&action=get_ordered_list&movie_id=${enc(seriesItem.id)}&p=1")
             val data = JSONObject(raw).optJSONObject("js")?.optJSONArray("data") ?: JSONArray()
             val out = mutableListOf<MediaContent>()
@@ -161,7 +191,7 @@ class PortalClient {
             if (portal.type != PortalType.STALKER) return item.streamUrl
         }
         if (portal.type == PortalType.STALKER) {
-            ensureStalkerToken(portal)
+            ensureStalkerToken(portal, forceRefresh = false)
             val typeParam = when (item.section) {
                 ContentSection.LIVE -> "itv"
                 ContentSection.VOD -> "vod"
@@ -178,7 +208,7 @@ class PortalClient {
     }
 
     private fun fetchStalkerItems(portal: PortalProfile, section: ContentSection, categoryId: String): List<MediaContent> {
-        ensureStalkerToken(portal)
+        ensureStalkerToken(portal, forceRefresh = false)
         val out = mutableListOf<MediaContent>()
         val typeParam = when (section) {
             ContentSection.LIVE -> "itv"
@@ -254,11 +284,22 @@ class PortalClient {
         return out
     }
 
-    private fun ensureStalkerToken(portal: PortalProfile) {
-        if (stalkerToken.isNotBlank() && resolvedPortalEndpoint.isNotBlank()) return
+    private fun ensureStalkerToken(portal: PortalProfile, forceRefresh: Boolean) {
+        if (!forceRefresh && stalkerToken.isNotBlank() && resolvedPortalEndpoint.isNotBlank()) return
         val base = normalizeBaseUrl(portal.url)
         val devParams = buildDeviceIdParams(portal)
-        val candidates = if (base.endsWith(".php", true)) listOf(base) else listOf("$base/server/load.php", "$base/portal.php", "$base/c/server/load.php")
+        val candidates = if (base.endsWith(".php", true)) {
+            listOf(base)
+        } else {
+            listOf(
+                "$base/server/load.php",
+                "$base/portal.php",
+                "$base/c/server/load.php",
+                "$base/c/portal.php",
+                "$base/stalker_portal/server/load.php"
+            )
+        }
+        var lastErr = "Portal unreachable or invalid URL"
         for (ep in candidates) {
             try {
                 val res = rawRequest("$ep?type=stb&action=handshake&token=$devParams&JsHttpRequest=1-xml", portal.mac, "")
@@ -266,11 +307,19 @@ class PortalClient {
                 if (tok.isNotBlank()) {
                     resolvedPortalEndpoint = ep
                     stalkerToken = tok
+                    // Activate session via get_profile immediately
+                    rawRequest(
+                        "$ep?type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&stb_type=MAG250$devParams&JsHttpRequest=1-xml",
+                        portal.mac,
+                        tok
+                    )
                     return
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                lastErr = e.localizedMessage ?: lastErr
+            }
         }
-        resolvedPortalEndpoint = candidates.first()
+        throw Exception("Stalker handshake failed: $lastErr")
     }
 
     private fun buildDeviceIdParams(portal: PortalProfile): String {
@@ -288,23 +337,33 @@ class PortalClient {
 
     private fun rawRequest(fullUrl: String, mac: String, token: String): String {
         val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 18000
+            connectTimeout = 10000
+            readTimeout = 15000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3")
             setRequestProperty("X-User-Agent", "Model: MAG250; Link: WiFi")
             if (mac.isNotBlank()) setRequestProperty("Cookie", "mac=${mac.trim().lowercase(Locale.US)}; stb_lang=en; timezone=Asia/Kolkata")
             if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
         }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            throw Exception("HTTP $code")
+        }
         return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
     }
 
     private fun httpGet(fullUrl: String): String {
         val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 20000
+            connectTimeout = 10000
+            readTimeout = 15000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "IPTVSmartersPro")
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            conn.disconnect()
+            throw Exception("HTTP $code")
         }
         return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
     }

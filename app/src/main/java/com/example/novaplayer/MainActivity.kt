@@ -63,7 +63,9 @@ class MainActivity : AppCompatActivity() {
     private var activeSeries: MediaContent? = null
 
     private var categoriesCache: List<CategoryItem> = emptyList()
+    private var categoriesError: String? = null
     private var rawItemsCache: List<MediaContent> = emptyList()
+    private var itemsError: String? = null
     private var displayedItems: List<MediaContent> = emptyList()
     private var sortMode = SortMode.DEFAULT
     private var searchQuery = ""
@@ -204,7 +206,6 @@ class MainActivity : AppCompatActivity() {
             Screen.EPISODES -> showItemsScreen(isEpisodes = true)
             Screen.SETTINGS -> showSettingsScreen()
         }
-        // Ensure first focusable item grabs focus for TV remote
         contentContainer.post { contentContainer.requestFocus() }
     }
 
@@ -322,7 +323,6 @@ class MainActivity : AppCompatActivity() {
         col.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         wrapper.addView(col, matchParams())
 
-        // Blue '+' FAB (TV Remote Focusable)
         val fab = TextView(this).apply {
             text = "+"
             textSize = 28f
@@ -401,7 +401,7 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(box)
 
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        val formDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle(
                 when (type) {
                     PortalType.STALKER -> "Stalker Portal"
@@ -410,36 +410,93 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             .setView(scroll)
-            .setPositiveButton("Save") { _, _ ->
-                val pName = nameInput.text.toString().trim().ifBlank { "My Portal" }
-                val pUrl = urlInput.text.toString().trim()
-                if (pUrl.isBlank()) {
-                    toast("URL is required")
-                    return@setPositiveButton
-                }
-                val list = store.getPortals()
-                val profile = PortalProfile(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    name = pName,
-                    type = type,
-                    url = pUrl,
-                    mac = macInput.text.toString().trim(),
-                    deviceId1 = devId1Input.text.toString().trim(),
-                    deviceId2 = devId2Input.text.toString().trim(),
-                    username = userInput.text.toString().trim(),
-                    password = passInput.text.toString().trim()
-                )
-                if (existing != null) {
-                    val idx = list.indexOfFirst { it.id == existing.id }
-                    if (idx >= 0) list[idx] = profile
-                } else {
-                    list.add(profile)
-                }
-                store.savePortals(list)
-                renderScreen()
-            }
+            .setPositiveButton("Connect & Save", null)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        formDialog.show()
+        formDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val pName = nameInput.text.toString().trim().ifBlank { "My Portal" }
+            val pUrl = urlInput.text.toString().trim()
+            val pMac = macInput.text.toString().trim()
+
+            if (pUrl.isBlank()) {
+                toast("Portal URL is required")
+                return@setOnClickListener
+            }
+            if (type == PortalType.STALKER && pMac.isBlank()) {
+                toast("MAC Address is required for Stalker")
+                return@setOnClickListener
+            }
+
+            val draftProfile = PortalProfile(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                name = pName,
+                type = type,
+                url = pUrl,
+                mac = pMac,
+                deviceId1 = devId1Input.text.toString().trim(),
+                deviceId2 = devId2Input.text.toString().trim(),
+                username = userInput.text.toString().trim(),
+                password = passInput.text.toString().trim()
+            )
+
+            verifyAndSavePortal(draftProfile, existing != null, formDialog)
+        }
+    }
+
+    private fun verifyAndSavePortal(profile: PortalProfile, isEdit: Boolean, parentDialog: AlertDialog) {
+        val loadingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(20))
+            addView(ProgressBar(this@MainActivity))
+            addView(TextView(this@MainActivity).apply {
+                text = "Verifying portal & connecting..."
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), 0, 0, 0)
+            })
+        }
+        val progressDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(loadingRow)
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
+        thread {
+            try {
+                val expiryInfo = client.verifyAndConnect(profile)
+                val verifiedProfile = profile.copy(expiry = expiryInfo)
+                runOnUiThread {
+                    progressDialog.dismiss()
+                    parentDialog.dismiss()
+
+                    val list = store.getPortals()
+                    if (isEdit) {
+                        val idx = list.indexOfFirst { it.id == verifiedProfile.id }
+                        if (idx >= 0) list[idx] = verifiedProfile else list.add(verifiedProfile)
+                    } else {
+                        list.add(verifiedProfile)
+                    }
+                    store.savePortals(list)
+                    toast("Connected!")
+
+                    activePortal = verifiedProfile
+                    currentScreen = Screen.DASHBOARD
+                    renderScreen()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progressDialog.dismiss()
+                    AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle("Connection Failed")
+                        .setMessage("Portal connect nahi ho paya (save nahi kiya gaya).\n\nReason: ${e.localizedMessage ?: "Invalid URL, MAC, or server offline"}")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
     }
 
     private fun showPortalOptionsDialog(portal: PortalProfile) {
@@ -458,21 +515,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPortal(portal: PortalProfile) {
-        activePortal = portal
-        currentScreen = Screen.DASHBOARD
-        renderScreen()
+        val loadingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(20))
+            addView(ProgressBar(this@MainActivity))
+            addView(TextView(this@MainActivity).apply {
+                text = "Connecting to ${portal.name}..."
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), 0, 0, 0)
+            })
+        }
+        val progressDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(loadingRow)
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
         thread {
             try {
-                val info = client.connectAndFetchExpiry(portal)
+                val info = client.verifyAndConnect(portal)
                 val updated = portal.copy(expiry = info)
-                activePortal = updated
                 val all = store.getPortals().map { if (it.id == portal.id) updated else it }
                 store.savePortals(all)
                 runOnUiThread {
-                    if (currentScreen == Screen.DASHBOARD) renderScreen()
+                    progressDialog.dismiss()
+                    activePortal = updated
+                    currentScreen = Screen.DASHBOARD
+                    renderScreen()
                 }
             } catch (e: Exception) {
-                runOnUiThread { toast("Connection warning: ${e.localizedMessage ?: "check URL/MAC"}") }
+                runOnUiThread {
+                    progressDialog.dismiss()
+                    AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle("Portal Offline / Error")
+                        .setMessage(e.localizedMessage ?: "Cannot connect to portal")
+                        .setPositiveButton("Edit Portal") { _, _ -> showPortalFormDialog(portal.type, portal) }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
             }
         }
     }
@@ -635,6 +717,7 @@ class MainActivity : AppCompatActivity() {
         activeSection = section
         currentScreen = Screen.CATEGORIES
         categoriesCache = emptyList()
+        categoriesError = null
         renderScreen()
 
         thread {
@@ -642,10 +725,14 @@ class MainActivity : AppCompatActivity() {
                 val cats = client.getCategories(portal, section)
                 runOnUiThread {
                     categoriesCache = cats
+                    categoriesError = null
                     if (currentScreen == Screen.CATEGORIES) renderScreen()
                 }
             } catch (e: Exception) {
-                runOnUiThread { toast("Failed to load categories: ${e.localizedMessage ?: "error"}") }
+                runOnUiThread {
+                    categoriesError = e.localizedMessage ?: "Failed to load categories"
+                    if (currentScreen == Screen.CATEGORIES) renderScreen()
+                }
             }
         }
     }
@@ -687,6 +774,29 @@ class MainActivity : AppCompatActivity() {
         col.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
+
+        if (categoriesError != null) {
+            col.addView(TextView(this).apply {
+                text = "Error: $categoriesError"
+                textSize = 14f
+                setTextColor(Color.parseColor("#FF453A"))
+                setPadding(dp(8), dp(24), dp(8), dp(12))
+            })
+            val retryBtn = TextView(this).apply {
+                text = "Retry"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                isFocusable = true
+                background = focusableCardBg(cBlue, 12)
+                setPadding(dp(20), dp(12), dp(20), dp(12))
+                setOnClickListener { openSectionCategories(activeSection) }
+            }
+            col.addView(retryBtn)
+            contentContainer.addView(col, matchParams())
+            return
+        }
 
         if (categoriesCache.isEmpty()) {
             val loader = ProgressBar(this)
@@ -748,6 +858,7 @@ class MainActivity : AppCompatActivity() {
         activeCategory = cat
         currentScreen = Screen.ITEMS
         rawItemsCache = emptyList()
+        itemsError = null
         displayedItems = emptyList()
         searchQuery = ""
         sortMode = SortMode.DEFAULT
@@ -758,11 +869,15 @@ class MainActivity : AppCompatActivity() {
                 val items = client.getItems(portal, activeSection, cat.id)
                 runOnUiThread {
                     rawItemsCache = items
+                    itemsError = if (items.isEmpty()) "No items found in this category" else null
                     applyFilterAndSort()
                     if (currentScreen == Screen.ITEMS) renderScreen()
                 }
             } catch (e: Exception) {
-                runOnUiThread { toast("Failed to load items: ${e.localizedMessage ?: "error"}") }
+                runOnUiThread {
+                    itemsError = e.localizedMessage ?: "Failed to load items"
+                    if (currentScreen == Screen.ITEMS) renderScreen()
+                }
             }
         }
     }
@@ -772,6 +887,7 @@ class MainActivity : AppCompatActivity() {
         activeSeries = seriesItem
         currentScreen = Screen.EPISODES
         rawItemsCache = emptyList()
+        itemsError = null
         displayedItems = emptyList()
         searchQuery = ""
         renderScreen()
@@ -781,11 +897,15 @@ class MainActivity : AppCompatActivity() {
                 val eps = client.getSeriesEpisodes(portal, seriesItem)
                 runOnUiThread {
                     rawItemsCache = eps
+                    itemsError = if (eps.isEmpty()) "No episodes found" else null
                     applyFilterAndSort()
                     if (currentScreen == Screen.EPISODES) renderScreen()
                 }
             } catch (e: Exception) {
-                runOnUiThread { toast("Failed to load episodes: ${e.localizedMessage ?: "error"}") }
+                runOnUiThread {
+                    itemsError = e.localizedMessage ?: "Failed to load episodes"
+                    if (currentScreen == Screen.EPISODES) renderScreen()
+                }
             }
         }
     }
@@ -852,6 +972,18 @@ class MainActivity : AppCompatActivity() {
         col.addView(searchInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
+
+        if (itemsError != null) {
+            col.addView(TextView(this).apply {
+                text = itemsError
+                textSize = 14f
+                setTextColor(cTextSecondary)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(32), dp(16), dp(16))
+            })
+            contentContainer.addView(col, matchParams())
+            return
+        }
 
         if (rawItemsCache.isEmpty()) {
             col.addView(ProgressBar(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {

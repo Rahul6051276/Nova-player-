@@ -103,6 +103,27 @@ class AppStore(context: Context) {
         prefs.edit().putString("portals", arr.toString()).apply()
     }
 
+    fun getSelectedCategoryIds(portalId: String, section: ContentSection): Set<String>? {
+        val key = "cat_filter_${portalId}_${section.name}"
+        if (!prefs.contains(key)) return null
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        val set = mutableSetOf<String>()
+        for (i in 0 until arr.length()) set.add(arr.getString(i))
+        return set
+    }
+
+    fun saveSelectedCategoryIds(portalId: String, section: ContentSection, ids: Set<String>?) {
+        val key = "cat_filter_${portalId}_${section.name}"
+        if (ids == null) {
+            prefs.edit().remove(key).apply()
+        } else {
+            val arr = JSONArray()
+            ids.forEach { arr.put(it) }
+            prefs.edit().putString(key, arr.toString()).apply()
+        }
+    }
+
     fun getFavorites(portalId: String): MutableList<MediaContent> = readMediaList("fav_$portalId")
 
     fun toggleFavorite(portalId: String, item: MediaContent): Boolean {

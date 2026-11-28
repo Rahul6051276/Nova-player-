@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -463,7 +464,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(22), dp(20), dp(22), dp(20))
             addView(ProgressBar(this@MainActivity))
             addView(TextView(this@MainActivity).apply {
-                text = "Verifying portal & connecting..."
+                text = "Verifying portal & loading categories..."
                 textSize = 15f
                 setTextColor(Color.WHITE)
                 setPadding(dp(16), 0, 0, 0)
@@ -491,11 +492,13 @@ class MainActivity : AppCompatActivity() {
                         list.add(verifiedProfile)
                     }
                     store.savePortals(list)
-                    toast("Connected!")
-
                     activePortal = verifiedProfile
-                    currentScreen = Screen.DASHBOARD
-                    renderScreen()
+
+                    // Immediately open Category Filter (tick/checkbox) so user picks only wanted categories
+                    openCategoryFilterDialog(verifiedProfile, ContentSection.LIVE) {
+                        currentScreen = Screen.DASHBOARD
+                        renderScreen()
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -510,16 +513,259 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ==================== CATEGORY TICK / CHECKBOX FILTER DIALOG ====================
+    private fun openCategoryFilterDialog(
+        portal: PortalProfile,
+        initialSection: ContentSection,
+        onComplete: () -> Unit
+    ) {
+        val loadingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(20))
+            addView(ProgressBar(this@MainActivity))
+            addView(TextView(this@MainActivity).apply {
+                text = "Fetching categories to filter..."
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(dp(16), 0, 0, 0)
+            })
+        }
+        val loader = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(loadingRow)
+            .setCancelable(false)
+            .create()
+        loader.show()
+
+        thread {
+            val catsBySection = mutableMapOf<ContentSection, List<CategoryItem>>()
+            val sectionsToFetch = if (portal.type == PortalType.M3U) {
+                listOf(ContentSection.LIVE)
+            } else {
+                listOf(ContentSection.LIVE, ContentSection.VOD, ContentSection.SERIES)
+            }
+            for (sec in sectionsToFetch) {
+                try {
+                    val fetched = client.getCategories(portal, sec).filterNot { it.id == "ALL" }
+                    catsBySection[sec] = fetched
+                } catch (_: Exception) {
+                    catsBySection[sec] = emptyList()
+                }
+            }
+
+            runOnUiThread {
+                loader.dismiss()
+                showMultiSectionCheckboxDialog(portal, catsBySection, initialSection, onComplete)
+            }
+        }
+    }
+
+    private fun showMultiSectionCheckboxDialog(
+        portal: PortalProfile,
+        catsBySection: Map<ContentSection, List<CategoryItem>>,
+        startSection: ContentSection,
+        onComplete: () -> Unit
+    ) {
+        var selectedTab = startSection
+        val checkedMap = mutableMapOf<ContentSection, MutableSet<String>>()
+
+        for ((sec, list) in catsBySection) {
+            val saved = store.getSelectedCategoryIds(portal.id, sec)
+            checkedMap[sec] = if (saved != null) {
+                saved.toMutableSet()
+            } else {
+                list.map { it.id }.toMutableSet()
+            }
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+
+        // Section Tabs (Live TV / Videos / Series)
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val tabButtons = mutableMapOf<ContentSection, TextView>()
+
+        val searchInput = EditText(this).apply {
+            hint = "Search categories (e.g. INDIA, HINDI, SPORTS)..."
+            setSingleLine(true)
+            setTextColor(cTextPrimary)
+            setHintTextColor(cTextSecondary)
+            background = focusableCardBg(cCard, 10)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val countLabel = TextView(this).apply {
+            textSize = 13f
+            setTextColor(cTextSecondary)
+        }
+        val selectAllBtn = TextView(this).apply {
+            text = "Tick All"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(cBlue)
+            isFocusable = true
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        val clearAllBtn = TextView(this).apply {
+            text = "Untick All"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FF453A"))
+            isFocusable = true
+            setPadding(dp(10), dp(4), dp(4), dp(4))
+        }
+        actionRow.addView(countLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        actionRow.addView(selectAllBtn)
+        actionRow.addView(clearAllBtn)
+
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(listCol)
+        }
+
+        fun refreshCheckboxes() {
+            val allInTab = catsBySection[selectedTab].orEmpty()
+            val selectedSet = checkedMap.getOrPut(selectedTab) { mutableSetOf() }
+            val filterText = searchInput.text.toString().trim()
+
+            tabButtons.forEach { (sec, btn) ->
+                val isActive = sec == selectedTab
+                btn.background = roundedBg(if (isActive) cBlue else cCard, 10)
+                btn.setTextColor(if (isActive) Color.WHITE else cTextSecondary)
+            }
+
+            countLabel.text = "Selected: ${selectedSet.size} / ${allInTab.size}"
+            listCol.removeAllViews()
+
+            val visible = if (filterText.isBlank()) allInTab else {
+                allInTab.filter { it.title.contains(filterText, true) }
+            }
+
+            if (visible.isEmpty()) {
+                listCol.addView(TextView(this).apply {
+                    text = "No categories found"
+                    textSize = 14f
+                    setTextColor(cTextSecondary)
+                    setPadding(dp(8), dp(20), dp(8), dp(20))
+                })
+                return
+            }
+
+            visible.forEach { cat ->
+                val cb = CheckBox(this).apply {
+                    text = cat.title
+                    textSize = 14f
+                    setTextColor(cTextPrimary)
+                    buttonTintList = ColorStateList.valueOf(cBlue)
+                    isFocusable = true
+                    isChecked = selectedSet.contains(cat.id)
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    setOnCheckedChangeListener { _, isChecked ->
+                        if (isChecked) selectedSet.add(cat.id) else selectedSet.remove(cat.id)
+                        countLabel.text = "Selected: ${selectedSet.size} / ${allInTab.size}"
+                    }
+                }
+                listCol.addView(cb)
+            }
+        }
+
+        catsBySection.keys.forEach { sec ->
+            val label = when (sec) {
+                ContentSection.LIVE -> "Live TV"
+                ContentSection.VOD -> "Videos"
+                ContentSection.SERIES -> "Series"
+            }
+            val btn = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                isFocusable = true
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener {
+                    selectedTab = sec
+                    searchInput.setText("")
+                    refreshCheckboxes()
+                }
+            }
+            tabButtons[sec] = btn
+            tabRow.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = dp(6)
+            })
+        }
+
+        selectAllBtn.setOnClickListener {
+            val allInTab = catsBySection[selectedTab].orEmpty()
+            val filterText = searchInput.text.toString().trim()
+            val target = if (filterText.isBlank()) allInTab else allInTab.filter { it.title.contains(filterText, true) }
+            checkedMap.getOrPut(selectedTab) { mutableSetOf() }.addAll(target.map { it.id })
+            refreshCheckboxes()
+        }
+
+        clearAllBtn.setOnClickListener {
+            val allInTab = catsBySection[selectedTab].orEmpty()
+            val filterText = searchInput.text.toString().trim()
+            val target = if (filterText.isBlank()) allInTab else allInTab.filter { it.title.contains(filterText, true) }
+            checkedMap.getOrPut(selectedTab) { mutableSetOf() }.removeAll(target.map { it.id }.toSet())
+            refreshCheckboxes()
+        }
+
+        searchInput.addTextChangedListener(SimpleWatcher { refreshCheckboxes() })
+
+        if (catsBySection.size > 1) root.addView(tabRow)
+        root.addView(searchInput)
+        root.addView(actionRow)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)))
+
+        refreshCheckboxes()
+
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Filter Categories (Tick to Show)")
+            .setView(root)
+            .setPositiveButton("Apply Filter") { _, _ ->
+                for ((sec, list) in catsBySection) {
+                    val chosen = checkedMap[sec] ?: emptySet()
+                    if (chosen.size == list.size) {
+                        store.saveSelectedCategoryIds(portal.id, sec, null)
+                    } else {
+                        store.saveSelectedCategoryIds(portal.id, sec, chosen)
+                    }
+                }
+                toast("Category filter saved!")
+                onComplete()
+            }
+            .setNegativeButton("Show All") { _, _ ->
+                for (sec in catsBySection.keys) {
+                    store.saveSelectedCategoryIds(portal.id, sec, null)
+                }
+                onComplete()
+            }
+            .show()
+    }
+
     private fun showPortalOptionsDialog(portal: PortalProfile) {
         AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle(portal.name)
-            .setItems(arrayOf("Edit", "Delete")) { _, which ->
-                if (which == 0) {
-                    showPortalFormDialog(portal.type, portal)
-                } else {
-                    val list = store.getPortals().filterNot { it.id == portal.id }
-                    store.savePortals(list)
-                    renderScreen()
+            .setItems(arrayOf("Filter Categories", "Edit Connection", "Delete")) { _, which ->
+                when (which) {
+                    0 -> openCategoryFilterDialog(portal, ContentSection.LIVE) { renderScreen() }
+                    1 -> showPortalFormDialog(portal.type, portal)
+                    else -> {
+                        val list = store.getPortals().filterNot { it.id == portal.id }
+                        store.savePortals(list)
+                        renderScreen()
+                    }
                 }
             }
             .show()
@@ -592,9 +838,24 @@ class MainActivity : AppCompatActivity() {
             setTextColor(cTextPrimary)
             setPadding(dp(10), 0, 0, 0)
         }
+        val filterBtn = TextView(this).apply {
+            text = "Filter"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            isFocusable = true
+            background = focusableCardBg(cBlue, 10)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                openCategoryFilterDialog(portal, ContentSection.LIVE) { renderScreen() }
+            }
+        }
         val editBtn = makeRemoteIconButton("✎") { showPortalFormDialog(portal.type, portal) }
         topBar.addView(backBtn)
         topBar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(filterBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(6)
+        })
         topBar.addView(editBtn)
         col.addView(topBar)
 
@@ -722,7 +983,7 @@ class MainActivity : AppCompatActivity() {
         return hScroll
     }
 
-    // ==================== 3. CATEGORIES SCREEN ====================
+    // ==================== 3. CATEGORIES SCREEN (Respects Tick Filter) ====================
     private fun openSectionCategories(section: ContentSection) {
         val portal = activePortal ?: return
         activeSection = section
@@ -733,9 +994,15 @@ class MainActivity : AppCompatActivity() {
 
         thread {
             try {
-                val cats = client.getCategories(portal, section)
+                val allCats = client.getCategories(portal, section)
+                val allowedIds = store.getSelectedCategoryIds(portal.id, section)
+                val filteredCats = if (allowedIds == null) {
+                    allCats
+                } else {
+                    allCats.filter { it.id == "ALL" || allowedIds.contains(it.id) }
+                }
                 runOnUiThread {
-                    categoriesCache = cats
+                    categoriesCache = filteredCats
                     categoriesError = null
                     if (currentScreen == Screen.CATEGORIES) renderScreen()
                 }
@@ -749,6 +1016,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCategoriesScreen() {
+        val portal = activePortal ?: return
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -771,7 +1039,23 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
             setPadding(dp(10), 0, 0, 0)
-        })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val filterBtn = TextView(this).apply {
+            text = "☑ Filter"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            isFocusable = true
+            background = focusableCardBg(cBlue, 10)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                openCategoryFilterDialog(portal, activeSection) {
+                    openSectionCategories(activeSection)
+                }
+            }
+        }
+        topBar.addView(filterBtn)
         col.addView(topBar)
 
         val searchBox = EditText(this).apply {
@@ -863,7 +1147,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(col, matchParams())
     }
 
-    // ==================== 4. CHANNELS / MOVIES / EPISODES + INLINE PLAYER ====================
+    // ==================== 4. CHANNELS / MOVIES / EPISODES + LARGER INLINE PLAYER ====================
     private fun openCategoryItems(cat: CategoryItem) {
         val portal = activePortal ?: return
         activeCategory = cat
@@ -966,13 +1250,15 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(sortBtn)
         col.addView(topBar)
 
+        // Larger inline mini-player (~36% of screen height) so movies/channels preview clearly
+        val inlineHeight = (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceAtLeast(dp(280))
         val inlineBox = buildInlinePlayerBox()
-        col.addView(inlineBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(215)).apply {
+        col.addView(inlineBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, inlineHeight).apply {
             bottomMargin = dp(10)
         })
 
         val searchInput = EditText(this).apply {
-            hint = if (isEpisodes) "Search episodes..." else "Search channels..."
+            hint = if (isEpisodes) "Search episodes..." else "Search channels / movies..."
             setText(searchQuery)
             setSingleLine(true)
             setTextColor(cTextPrimary)
@@ -1036,7 +1322,6 @@ class MainActivity : AppCompatActivity() {
         playerView = pv
         box.addView(pv, matchParams())
 
-        // Small close button ONLY for inline mini-player (completely hidden in fullscreen, no top black bar)
         val closeBtn = TextView(this).apply {
             text = "✕"
             textSize = 15f
@@ -1054,12 +1339,10 @@ class MainActivity : AppCompatActivity() {
             rightMargin = dp(8)
         })
 
-        // Center Buffering Spinner
         val spinner = ProgressBar(this).apply { visibility = View.GONE }
         playerSpinner = spinner
         box.addView(spinner, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
 
-        // Bottom-Right Controls: Audio Language + Subtitles + Zoom (Fit/Fill/Zoom) + Fullscreen '⛶'
         val rightControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1094,7 +1377,6 @@ class MainActivity : AppCompatActivity() {
             rightMargin = dp(10)
         })
 
-        // Auto-hide custom pills together with ExoPlayer controls for 100% clean picture
         pv.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
             rightControls.visibility = visibility
             if (!isFullscreen) {

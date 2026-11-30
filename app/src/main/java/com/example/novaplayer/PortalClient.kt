@@ -3,6 +3,7 @@ package com.example.novaplayer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -228,8 +229,10 @@ class PortalClient {
             if (data.length() == 0) break
             for (i in 0 until data.length()) {
                 val o = data.getJSONObject(i)
-                val logoRaw = o.optString("logo").ifBlank { o.optString("screenshot_uri") }
-                val logoUrl = if (logoRaw.startsWith("http", true)) logoRaw else if (logoRaw.isNotBlank()) "${normalizeBaseUrl(portal.url)}/$logoRaw".replace("//", "/").replace(":/", "://") else ""
+                val logoRaw = o.optString("screenshot_uri")
+                    .ifBlank { o.optString("logo") }
+                    .ifBlank { o.optString("poster") }
+                val logoUrl = resolveImageUrl(portal.url, logoRaw)
                 out.add(
                     MediaContent(
                         id = o.optString("id", "${page}_$i"),
@@ -250,6 +253,26 @@ class PortalClient {
         return out
     }
 
+    private fun resolveImageUrl(portalUrl: String, rawImg: String): String {
+        val clean = rawImg.trim()
+        if (clean.isBlank() || clean.equals("null", true)) return ""
+        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) return clean
+        if (clean.startsWith("//")) return "http:$clean"
+        return try {
+            val base = normalizeBaseUrl(portalUrl)
+            val uri = URI(base)
+            val portPart = if (uri.port != -1) ":${uri.port}" else ""
+            val rootHost = "${uri.scheme ?: "http"}://${uri.host}$portPart"
+            if (clean.startsWith("/")) {
+                "$rootHost$clean"
+            } else {
+                "$rootHost/$clean"
+            }
+        } catch (_: Exception) {
+            clean
+        }
+    }
+
     private fun fetchXtreamItems(portal: PortalProfile, section: ContentSection, categoryId: String): List<MediaContent> {
         val base = normalizeBaseUrl(portal.url)
         val action = when (section) {
@@ -267,17 +290,17 @@ class PortalClient {
                 ContentSection.LIVE -> {
                     val id = o.optString("stream_id")
                     val url = "$base/live/${enc(portal.username)}/${enc(portal.password)}/$id.ts"
-                    out.add(MediaContent(id, o.optInt("num", i + 1), o.optString("name"), url, "", o.optString("stream_icon"), categoryId, ContentSection.LIVE))
+                    out.add(MediaContent(id, o.optInt("num", i + 1), o.optString("name"), url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.LIVE))
                 }
                 ContentSection.VOD -> {
                     val id = o.optString("stream_id")
                     val ext = o.optString("container_extension", "mp4").ifBlank { "mp4" }
                     val url = "$base/movie/${enc(portal.username)}/${enc(portal.password)}/$id.$ext"
-                    out.add(MediaContent(id, i + 1, o.optString("name"), url, "", o.optString("stream_icon"), categoryId, ContentSection.VOD))
+                    out.add(MediaContent(id, i + 1, o.optString("name"), url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.VOD))
                 }
                 ContentSection.SERIES -> {
                     val id = o.optString("series_id")
-                    out.add(MediaContent(id, i + 1, o.optString("name"), "", "", o.optString("cover"), categoryId, ContentSection.SERIES, isSeriesContainer = true))
+                    out.add(MediaContent(id, i + 1, o.optString("name"), "", "", resolveImageUrl(base, o.optString("cover")), categoryId, ContentSection.SERIES, isSeriesContainer = true))
                 }
             }
         }
@@ -307,7 +330,6 @@ class PortalClient {
                 if (tok.isNotBlank()) {
                     resolvedPortalEndpoint = ep
                     stalkerToken = tok
-                    // Activate session via get_profile immediately
                     rawRequest(
                         "$ep?type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&stb_type=MAG250$devParams&JsHttpRequest=1-xml",
                         portal.mac,

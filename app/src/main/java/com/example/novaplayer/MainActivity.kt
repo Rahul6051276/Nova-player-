@@ -1,6 +1,7 @@
 package com.example.novaplayer
 
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -8,6 +9,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
@@ -21,6 +23,7 @@ import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
@@ -43,7 +46,10 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.Coil
+import coil.ImageLoader
 import coil.load
+import okhttp3.OkHttpClient
 import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -52,11 +58,11 @@ class MainActivity : AppCompatActivity() {
 
     private enum class Screen { PORTALS, DASHBOARD, CATEGORIES, ITEMS, EPISODES, SETTINGS }
     private enum class SortMode(val label: String) {
-        DEFAULT("Default"),
-        NAME_ASC("Name (A-Z)"),
-        NAME_DESC("Name (Z-A)"),
-        NUM_ASC("Number (Asc)"),
-        NUM_DESC("Number (Desc)")
+        DEFAULT("Default Order"),
+        NAME_ASC("Name (A → Z)"),
+        NAME_DESC("Name (Z → A)"),
+        NUM_ASC("Number (1 → 9)"),
+        NUM_DESC("Number (9 → 1)")
     }
 
     private lateinit var store: AppStore
@@ -91,22 +97,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contentContainer: FrameLayout
     private lateinit var fullscreenContainer: FrameLayout
 
-    // Palette matching MySTB OLED Dark
-    private val cBg = Color.parseColor("#000000")
-    private val cCard = Color.parseColor("#1C1C1E")
-    private val cCardFocused = Color.parseColor("#2C2C34")
-    private val cCardElevated = Color.parseColor("#2C2C2E")
-    private val cBlue = Color.parseColor("#0A84FF")
-    private val cPurple = Color.parseColor("#5E5CE6")
-    private val cTextPrimary = Color.parseColor("#FFFFFF")
-    private val cTextSecondary = Color.parseColor("#8E8E93")
-    private val cGold = Color.parseColor("#FFD60A")
+    // Premium Midnight Glass Palette
+    private val cBgTop = Color.parseColor("#07090F")
+    private val cBgBottom = Color.parseColor("#0E1422")
+    private val cCard = Color.parseColor("#131927")
+    private val cCardFocused = Color.parseColor("#1C263B")
+    private val cCardElevated = Color.parseColor("#1B2336")
+    private val cBorder = Color.parseColor("#232E47")
+    private val cAccent = Color.parseColor("#2563EB")
+    private val cAccentCyan = Color.parseColor("#06B6D4")
+    private val cAccentPurple = Color.parseColor("#7C3AED")
+    private val cTextPrimary = Color.parseColor("#F8FAFC")
+    private val cTextSecondary = Color.parseColor("#94A3B8")
+    private val cGold = Color.parseColor("#FBBF24")
+    private val cEmerald = Color.parseColor("#10B981")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = AppStore(this)
-        window.statusBarColor = cBg
-        window.navigationBarColor = cBg
+        setupCoilImageLoader()
+
+        window.statusBarColor = cBgTop
+        window.navigationBarColor = cBgBottom
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -114,7 +126,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        rootFrame = FrameLayout(this).apply { setBackgroundColor(cBg) }
+        rootFrame = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(cBgTop, cBgBottom)
+            )
+        }
         contentContainer = FrameLayout(this)
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -134,6 +151,22 @@ class MainActivity : AppCompatActivity() {
         initPlayer()
         setupBackNavigation()
         renderScreen()
+    }
+
+    private fun setupCoilImageLoader() {
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "IPTVSmartersPro")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+        val loader = ImageLoader.Builder(this)
+            .okHttpClient(okHttp)
+            .crossfade(true)
+            .build()
+        Coil.setImageLoader(loader)
     }
 
     private fun initPlayer() {
@@ -221,30 +254,57 @@ class MainActivity : AppCompatActivity() {
         contentContainer.post { contentContainer.requestFocus() }
     }
 
-    // ==================== 1. PORTALS HOME ====================
+    // ==================== 1. PREMIUM PORTALS HOME ====================
     private fun showPortalsScreen() {
         val wrapper = FrameLayout(this)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(16))
+            setPadding(dp(18), dp(14), dp(18), dp(16))
         }
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(18))
+            setPadding(0, 0, 0, dp(20))
         }
+
+        val brandRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logoDot = TextView(this).apply {
+            text = "▶"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = gradientBg(intArrayOf(cAccent, cAccentCyan), 10)
+        }
+        brandRow.addView(logoDot, LinearLayout.LayoutParams(dp(34), dp(34)))
+
         val title = TextView(this).apply {
             text = "Nova Player"
-            textSize = 26f
+            textSize = 24f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
+            setPadding(dp(10), 0, dp(8), 0)
         }
+        brandRow.addView(title)
+
+        val ultraBadge = TextView(this).apply {
+            text = "ULTRA"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(cAccentCyan)
+            background = borderedBg(0x2206B6D4, cAccentCyan, 6, 1)
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+        }
+        brandRow.addView(ultraBadge)
+
         val gearBtn = makeRemoteIconButton("⚙") {
             currentScreen = Screen.SETTINGS
             renderScreen()
         }
-        topBar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(brandRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topBar.addView(gearBtn)
         col.addView(topBar)
 
@@ -253,47 +313,101 @@ class MainActivity : AppCompatActivity() {
         val portals = store.getPortals()
 
         if (portals.isEmpty()) {
-            val emptyBox = LinearLayout(this).apply {
+            val heroCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(24), dp(80), dp(24), dp(24))
+                background = borderedGradientBg(
+                    intArrayOf(Color.parseColor("#131B2E"), Color.parseColor("#0E1422")),
+                    cBorder,
+                    22,
+                    1
+                )
+                setPadding(dp(24), dp(38), dp(24), dp(34))
             }
-            emptyBox.addView(TextView(this).apply {
-                text = "No Portals Added"
-                textSize = 18f
+            val heroIcon = TextView(this).apply {
+                text = "✦"
+                textSize = 28f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = gradientBg(intArrayOf(cAccent, cAccentPurple), 20)
+            }
+            heroCard.addView(heroIcon, LinearLayout.LayoutParams(dp(64), dp(64)))
+
+            heroCard.addView(TextView(this).apply {
+                text = "Welcome to Nova Ultra"
+                textSize = 20f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(cTextPrimary)
                 gravity = Gravity.CENTER
+                setPadding(0, dp(18), 0, dp(6))
             })
-            emptyBox.addView(TextView(this).apply {
-                text = "Tap + below to add Stalker Portal, Xtream Codes, or M3U playlist."
-                textSize = 14f
+            heroCard.addView(TextView(this).apply {
+                text = "Connect your Stalker Portal, Xtream Codes, or M3U playlist for 4K Live TV, Movies & Series."
+                textSize = 13.5f
                 setTextColor(cTextSecondary)
                 gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, 0)
+                setPadding(0, 0, 0, dp(22))
             })
-            listCol.addView(emptyBox)
+
+            val ctaBtn = TextView(this).apply {
+                text = "+  Add Your First Portal"
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                isFocusable = true
+                background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 14)
+                setPadding(dp(24), dp(14), dp(24), dp(14))
+                setOnClickListener { showAddPortalDialog() }
+            }
+            attachFocusZoom(ctaBtn)
+            heroCard.addView(ctaBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+            listCol.addView(heroCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(24)
+            })
         } else {
+            listCol.addView(TextView(this).apply {
+                text = "CONNECTED PORTALS"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(cTextSecondary)
+                setPadding(dp(4), 0, 0, dp(10))
+            })
+
             portals.forEach { portal ->
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
-                    background = focusableCardBg(cCard, 16)
-                    setPadding(dp(14), dp(14), dp(16), dp(14))
+                    background = focusableGlassCardBg(18)
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
                     setOnClickListener { openPortal(portal) }
                     setOnLongClickListener {
                         showPortalOptionsDialog(portal)
                         true
                     }
                 }
-                val iconBadge = TextView(this).apply {
-                    text = "📺"
-                    textSize = 20f
-                    gravity = Gravity.CENTER
-                    background = roundedBg(cPurple, 12)
+                attachFocusZoom(card)
+
+                val badgeColors = when (portal.type) {
+                    PortalType.STALKER -> intArrayOf(Color.parseColor("#6366F1"), Color.parseColor("#8B5CF6"))
+                    PortalType.XTREAM -> intArrayOf(Color.parseColor("#0284C7"), Color.parseColor("#06B6D4"))
+                    PortalType.M3U -> intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981"))
                 }
-                card.addView(iconBadge, LinearLayout.LayoutParams(dp(46), dp(46)))
+                val iconBadge = TextView(this).apply {
+                    text = when (portal.type) {
+                        PortalType.STALKER -> "STB"
+                        PortalType.XTREAM -> "API"
+                        PortalType.M3U -> "M3U"
+                    }
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = gradientBg(badgeColors, 14)
+                }
+                card.addView(iconBadge, LinearLayout.LayoutParams(dp(50), dp(50)))
 
                 val infoCol = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -306,23 +420,26 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(cTextPrimary)
                 })
                 val typeLabel = when (portal.type) {
-                    PortalType.STALKER -> "Stalker Portal"
-                    PortalType.XTREAM -> "Xtream Codes"
-                    PortalType.M3U -> "M3U Playlist"
+                    PortalType.STALKER -> "Stalker MAG Portal"
+                    PortalType.XTREAM -> "Xtream Codes VIP"
+                    PortalType.M3U -> "M3U Live Playlist"
                 }
                 infoCol.addView(TextView(this).apply {
-                    text = typeLabel
-                    textSize = 13f
-                    setTextColor(cTextSecondary)
-                    setPadding(0, dp(2), 0, 0)
+                    text = "●  $typeLabel"
+                    textSize = 12.5f
+                    setTextColor(cEmerald)
+                    setPadding(0, dp(3), 0, 0)
                 })
                 card.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-                card.addView(TextView(this).apply {
+                val arrowPill = TextView(this).apply {
                     text = "›"
-                    textSize = 22f
-                    setTextColor(cTextSecondary)
-                })
+                    textSize = 20f
+                    setTextColor(cTextPrimary)
+                    gravity = Gravity.CENTER
+                    background = roundedBg(cCardElevated, 10)
+                }
+                card.addView(arrowPill, LinearLayout.LayoutParams(dp(34), dp(34)))
 
                 val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(12)
@@ -344,18 +461,21 @@ class MainActivity : AppCompatActivity() {
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(cBlue)
+                    colors = intArrayOf(cAccent, cAccentCyan)
+                    orientation = GradientDrawable.Orientation.TL_BR
                     setStroke(dp(3), Color.WHITE)
                 })
                 addState(intArrayOf(), GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(cBlue)
+                    colors = intArrayOf(cAccent, cAccentCyan)
+                    orientation = GradientDrawable.Orientation.TL_BR
                 })
             }
-            elevation = dp(6).toFloat()
+            elevation = dp(10).toFloat()
             setOnClickListener { showAddPortalDialog() }
         }
-        val fabParams = FrameLayout.LayoutParams(dp(58), dp(58)).apply {
+        attachFocusZoom(fab)
+        val fabParams = FrameLayout.LayoutParams(dp(60), dp(60)).apply {
             gravity = Gravity.BOTTOM or Gravity.END
             rightMargin = dp(20)
             bottomMargin = dp(20)
@@ -364,29 +484,124 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(wrapper, matchParams())
     }
 
+    // ==================== CUSTOM PREMIUM GLASS DIALOGS ====================
+    private fun createGlassDialog(titleText: String, subtitleText: String, bodyView: View): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = borderedGradientBg(
+                intArrayOf(Color.parseColor("#161E31"), Color.parseColor("#0F1524")),
+                cBorder,
+                22,
+                1
+            )
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+        }
+
+        card.addView(TextView(this).apply {
+            text = titleText
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(cTextPrimary)
+        })
+        if (subtitleText.isNotBlank()) {
+            card.addView(TextView(this).apply {
+                text = subtitleText
+                textSize = 13f
+                setTextColor(cTextSecondary)
+                setPadding(0, dp(3), 0, dp(14))
+            })
+        }
+        card.addView(bodyView)
+
+        val outer = FrameLayout(this).apply {
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(outer)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        return dialog
+    }
+
     private fun showAddPortalDialog(existing: PortalProfile? = null) {
-        val types = arrayOf("Stalker Portal (MAG)", "Xtream Codes API", "M3U Playlist URL")
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(if (existing == null) "Add Connection" else "Edit Connection")
-            .setItems(types) { _, which ->
-                val chosenType = when (which) {
-                    0 -> PortalType.STALKER
-                    1 -> PortalType.XTREAM
-                    else -> PortalType.M3U
+        val optionsCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        data class ConnOption(val type: PortalType, val title: String, val desc: String, val badge: String, val colors: IntArray)
+        val items = listOf(
+            ConnOption(PortalType.STALKER, "Stalker Portal (MAG)", "URL, MAC Address & Device ID 1/2", "STB", intArrayOf(Color.parseColor("#6366F1"), Color.parseColor("#8B5CF6"))),
+            ConnOption(PortalType.XTREAM, "Xtream Codes API", "Server URL, Username & Password", "API", intArrayOf(Color.parseColor("#0284C7"), Color.parseColor("#06B6D4"))),
+            ConnOption(PortalType.M3U, "M3U / M3U8 Playlist", "Direct live channel playlist link", "M3U", intArrayOf(Color.parseColor("#059669"), Color.parseColor("#10B981")))
+        )
+
+        var pickerDialog: Dialog? = null
+        items.forEach { opt ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                background = focusableGlassCardBg(14)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setOnClickListener {
+                    pickerDialog?.dismiss()
+                    showPortalFormDialog(opt.type, existing)
                 }
-                showPortalFormDialog(chosenType, existing)
             }
-            .show()
+            attachFocusZoom(row)
+
+            val badge = TextView(this).apply {
+                text = opt.badge
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = gradientBg(opt.colors, 10)
+            }
+            row.addView(badge, LinearLayout.LayoutParams(dp(44), dp(44)))
+
+            val txtCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(6), 0)
+            }
+            txtCol.addView(TextView(this).apply {
+                text = opt.title
+                textSize = 15.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(cTextPrimary)
+            })
+            txtCol.addView(TextView(this).apply {
+                text = opt.desc
+                textSize = 12f
+                setTextColor(cTextSecondary)
+                setPadding(0, dp(2), 0, 0)
+            })
+            row.addView(txtCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(this).apply {
+                text = "›"
+                textSize = 20f
+                setTextColor(cTextSecondary)
+            })
+
+            optionsCol.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            })
+        }
+
+        pickerDialog = createGlassDialog(
+            if (existing == null) "Add Connection" else "Edit Connection",
+            "Choose your IPTV protocol type",
+            optionsCol
+        )
+        pickerDialog.show()
     }
 
     private fun showPortalFormDialog(type: PortalType, existing: PortalProfile?) {
         val scroll = ScrollView(this)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(4))
-        }
-        val nameInput = dialogInput("Profile Name (e.g. My TV)", existing?.name ?: "")
-        val urlInput = dialogInput(
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nameInput = styledDialogInput("Profile Name (e.g. Living Room TV)", existing?.name ?: "")
+        val urlInput = styledDialogInput(
             when (type) {
                 PortalType.STALKER -> "Portal URL (http://example.com/c/)"
                 PortalType.XTREAM -> "Server URL (http://example.com:8080)"
@@ -394,40 +609,64 @@ class MainActivity : AppCompatActivity() {
             },
             existing?.url ?: ""
         )
-        val macInput = dialogInput("MAC Address (00:1A:79:XX:XX:XX)", existing?.mac ?: "")
-        val devId1Input = dialogInput("Device ID 1 (Optional)", existing?.deviceId1 ?: "")
-        val devId2Input = dialogInput("Device ID 2 (Optional)", existing?.deviceId2 ?: "")
-        val userInput = dialogInput("Username", existing?.username ?: "")
-        val passInput = dialogInput("Password", existing?.password ?: "")
+        val macInput = styledDialogInput("MAC Address (00:1A:79:XX:XX:XX)", existing?.mac ?: "")
+        val devId1Input = styledDialogInput("Device ID 1 (Optional)", existing?.deviceId1 ?: "")
+        val devId2Input = styledDialogInput("Device ID 2 (Optional)", existing?.deviceId2 ?: "")
+        val userInput = styledDialogInput("Username", existing?.username ?: "")
+        val passInput = styledDialogInput("Password", existing?.password ?: "")
 
-        box.addView(nameInput)
-        box.addView(urlInput)
+        box.addView(nameInput, inputLp())
+        box.addView(urlInput, inputLp())
         if (type == PortalType.STALKER) {
-            box.addView(macInput)
-            box.addView(devId1Input)
-            box.addView(devId2Input)
+            box.addView(macInput, inputLp())
+            box.addView(devId1Input, inputLp())
+            box.addView(devId2Input, inputLp())
         }
         if (type == PortalType.XTREAM) {
-            box.addView(userInput)
-            box.addView(passInput)
+            box.addView(userInput, inputLp())
+            box.addView(passInput, inputLp())
         }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(cTextSecondary)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            background = focusableGlassCardBg(12)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val saveBtn = TextView(this).apply {
+            text = "Connect & Save"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
+        })
+        btnRow.addView(saveBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
+        box.addView(btnRow)
         scroll.addView(box)
 
-        val formDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(
-                when (type) {
-                    PortalType.STALKER -> "Stalker Portal"
-                    PortalType.XTREAM -> "Xtream Codes"
-                    PortalType.M3U -> "M3U Playlist"
-                }
-            )
-            .setView(scroll)
-            .setPositiveButton("Connect & Save", null)
-            .setNegativeButton("Cancel", null)
-            .create()
-
-        formDialog.show()
-        formDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val titleStr = when (type) {
+            PortalType.STALKER -> "Stalker Portal"
+            PortalType.XTREAM -> "Xtream Codes"
+            PortalType.M3U -> "M3U Playlist"
+        }
+        val formDialog = createGlassDialog(titleStr, "We verify connection before saving", scroll)
+        cancelBtn.setOnClickListener { formDialog.dismiss() }
+        saveBtn.setOnClickListener {
             val pName = nameInput.text.toString().trim().ifBlank { "My Portal" }
             val pUrl = urlInput.text.toString().trim()
             val pMac = macInput.text.toString().trim()
@@ -452,28 +691,27 @@ class MainActivity : AppCompatActivity() {
                 username = userInput.text.toString().trim(),
                 password = passInput.text.toString().trim()
             )
-
             verifyAndSavePortal(draftProfile, existing != null, formDialog)
         }
+        formDialog.show()
     }
 
-    private fun verifyAndSavePortal(profile: PortalProfile, isEdit: Boolean, parentDialog: AlertDialog) {
+    private fun verifyAndSavePortal(profile: PortalProfile, isEdit: Boolean, parentDialog: Dialog) {
         val loadingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
+            setPadding(dp(6), dp(10), dp(6), dp(10))
             addView(ProgressBar(this@MainActivity))
             addView(TextView(this@MainActivity).apply {
-                text = "Verifying portal & loading categories..."
-                textSize = 15f
-                setTextColor(Color.WHITE)
+                text = "Authenticating with server..."
+                textSize = 14.5f
+                setTextColor(cTextPrimary)
                 setPadding(dp(16), 0, 0, 0)
             })
         }
-        val progressDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(loadingRow)
-            .setCancelable(false)
-            .create()
+        val progressDialog = createGlassDialog("Connecting", "Please wait a moment", loadingRow).apply {
+            setCancelable(false)
+        }
         progressDialog.show()
 
         thread {
@@ -494,7 +732,6 @@ class MainActivity : AppCompatActivity() {
                     store.savePortals(list)
                     activePortal = verifiedProfile
 
-                    // Immediately open Category Filter (tick/checkbox) so user picks only wanted categories
                     openCategoryFilterDialog(verifiedProfile, ContentSection.LIVE) {
                         currentScreen = Screen.DASHBOARD
                         renderScreen()
@@ -522,19 +759,18 @@ class MainActivity : AppCompatActivity() {
         val loadingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
+            setPadding(dp(6), dp(10), dp(6), dp(10))
             addView(ProgressBar(this@MainActivity))
             addView(TextView(this@MainActivity).apply {
-                text = "Fetching categories to filter..."
-                textSize = 15f
-                setTextColor(Color.WHITE)
+                text = "Loading categories..."
+                textSize = 14.5f
+                setTextColor(cTextPrimary)
                 setPadding(dp(16), 0, 0, 0)
             })
         }
-        val loader = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(loadingRow)
-            .setCancelable(false)
-            .create()
+        val loader = createGlassDialog("Preparing Filter", "Fetching Live, Movies & Series lists", loadingRow).apply {
+            setCancelable(false)
+        }
         loader.show()
 
         thread {
@@ -571,19 +807,11 @@ class MainActivity : AppCompatActivity() {
 
         for ((sec, list) in catsBySection) {
             val saved = store.getSelectedCategoryIds(portal.id, sec)
-            checkedMap[sec] = if (saved != null) {
-                saved.toMutableSet()
-            } else {
-                list.map { it.id }.toMutableSet()
-            }
+            checkedMap[sec] = if (saved != null) saved.toMutableSet() else list.map { it.id }.toMutableSet()
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(8))
-        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Section Tabs (Live TV / Videos / Series)
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -591,14 +819,7 @@ class MainActivity : AppCompatActivity() {
         }
         val tabButtons = mutableMapOf<ContentSection, TextView>()
 
-        val searchInput = EditText(this).apply {
-            hint = "Search categories (e.g. INDIA, HINDI, SPORTS)..."
-            setSingleLine(true)
-            setTextColor(cTextPrimary)
-            setHintTextColor(cTextSecondary)
-            background = focusableCardBg(cCard, 10)
-            setPadding(dp(12), dp(9), dp(12), dp(9))
-        }
+        val searchInput = styledDialogInput("Search categories (e.g. INDIA, HINDI, VIP)...", "")
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -606,22 +827,22 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         val countLabel = TextView(this).apply {
-            textSize = 13f
+            textSize = 12.5f
             setTextColor(cTextSecondary)
         }
         val selectAllBtn = TextView(this).apply {
             text = "Tick All"
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(cBlue)
+            setTextColor(cAccentCyan)
             isFocusable = true
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
         val clearAllBtn = TextView(this).apply {
             text = "Untick All"
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FF453A"))
+            setTextColor(Color.parseColor("#F87171"))
             isFocusable = true
             setPadding(dp(10), dp(4), dp(4), dp(4))
         }
@@ -630,9 +851,7 @@ class MainActivity : AppCompatActivity() {
         actionRow.addView(clearAllBtn)
 
         val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            addView(listCol)
-        }
+        val scroll = ScrollView(this).apply { addView(listCol) }
 
         fun refreshCheckboxes() {
             val allInTab = catsBySection[selectedTab].orEmpty()
@@ -641,7 +860,7 @@ class MainActivity : AppCompatActivity() {
 
             tabButtons.forEach { (sec, btn) ->
                 val isActive = sec == selectedTab
-                btn.background = roundedBg(if (isActive) cBlue else cCard, 10)
+                btn.background = if (isActive) gradientBg(intArrayOf(cAccent, cAccentCyan), 10) else borderedBg(cCard, cBorder, 10, 1)
                 btn.setTextColor(if (isActive) Color.WHITE else cTextSecondary)
             }
 
@@ -665,12 +884,12 @@ class MainActivity : AppCompatActivity() {
             visible.forEach { cat ->
                 val cb = CheckBox(this).apply {
                     text = cat.title
-                    textSize = 14f
+                    textSize = 13.5f
                     setTextColor(cTextPrimary)
-                    buttonTintList = ColorStateList.valueOf(cBlue)
+                    buttonTintList = ColorStateList.valueOf(cAccentCyan)
                     isFocusable = true
                     isChecked = selectedSet.contains(cat.id)
-                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    setPadding(dp(8), dp(9), dp(8), dp(9))
                     setOnCheckedChangeListener { _, isChecked ->
                         if (isChecked) selectedSet.add(cat.id) else selectedSet.remove(cat.id)
                         countLabel.text = "Selected: ${selectedSet.size} / ${allInTab.size}"
@@ -683,7 +902,7 @@ class MainActivity : AppCompatActivity() {
         catsBySection.keys.forEach { sec ->
             val label = when (sec) {
                 ContentSection.LIVE -> "Live TV"
-                ContentSection.VOD -> "Videos"
+                ContentSection.VOD -> "Movies"
                 ContentSection.SERIES -> "Series"
             }
             val btn = TextView(this).apply {
@@ -726,32 +945,60 @@ class MainActivity : AppCompatActivity() {
         if (catsBySection.size > 1) root.addView(tabRow)
         root.addView(searchInput)
         root.addView(actionRow)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(290)))
+
+        val footerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        val showAllBtn = TextView(this).apply {
+            text = "Show All"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(cTextSecondary)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            background = focusableGlassCardBg(12)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+        }
+        val applyBtn = TextView(this).apply {
+            text = "Apply Filter"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isFocusable = true
+            background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+        }
+        footerRow.addView(showAllBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(10)
+        })
+        footerRow.addView(applyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f))
+        root.addView(footerRow)
 
         refreshCheckboxes()
 
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Filter Categories (Tick to Show)")
-            .setView(root)
-            .setPositiveButton("Apply Filter") { _, _ ->
-                for ((sec, list) in catsBySection) {
-                    val chosen = checkedMap[sec] ?: emptySet()
-                    if (chosen.size == list.size) {
-                        store.saveSelectedCategoryIds(portal.id, sec, null)
-                    } else {
-                        store.saveSelectedCategoryIds(portal.id, sec, chosen)
-                    }
-                }
-                toast("Category filter saved!")
-                onComplete()
-            }
-            .setNegativeButton("Show All") { _, _ ->
-                for (sec in catsBySection.keys) {
+        val filterDialog = createGlassDialog("Filter Categories", "Tick only the groups you want to see", root)
+        showAllBtn.setOnClickListener {
+            for (sec in catsBySection.keys) store.saveSelectedCategoryIds(portal.id, sec, null)
+            filterDialog.dismiss()
+            onComplete()
+        }
+        applyBtn.setOnClickListener {
+            for ((sec, list) in catsBySection) {
+                val chosen = checkedMap[sec] ?: emptySet()
+                if (chosen.size == list.size) {
                     store.saveSelectedCategoryIds(portal.id, sec, null)
+                } else {
+                    store.saveSelectedCategoryIds(portal.id, sec, chosen)
                 }
-                onComplete()
             }
-            .show()
+            toast("Filter applied!")
+            filterDialog.dismiss()
+            onComplete()
+        }
+        filterDialog.show()
     }
 
     private fun showPortalOptionsDialog(portal: PortalProfile) {
@@ -775,19 +1022,18 @@ class MainActivity : AppCompatActivity() {
         val loadingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
+            setPadding(dp(6), dp(10), dp(6), dp(10))
             addView(ProgressBar(this@MainActivity))
             addView(TextView(this@MainActivity).apply {
                 text = "Connecting to ${portal.name}..."
-                textSize = 15f
-                setTextColor(Color.WHITE)
+                textSize = 14.5f
+                setTextColor(cTextPrimary)
                 setPadding(dp(16), 0, 0, 0)
             })
         }
-        val progressDialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(loadingRow)
-            .setCancelable(false)
-            .create()
+        val progressDialog = createGlassDialog("Opening Portal", "Syncing server status", loadingRow).apply {
+            setCancelable(false)
+        }
         progressDialog.show()
 
         thread {
@@ -816,7 +1062,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== 2. PORTAL DASHBOARD ====================
+    // ==================== 2. PREMIUM DASHBOARD ====================
     private fun showDashboardScreen() {
         val portal = activePortal ?: return
         val scroll = ScrollView(this)
@@ -828,7 +1074,7 @@ class MainActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(8))
         }
         val backBtn = makeRemoteIconButton("←") { onBackPressedDispatcher.onBackPressed() }
         val title = TextView(this).apply {
@@ -839,13 +1085,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), 0, 0, 0)
         }
         val filterBtn = TextView(this).apply {
-            text = "Filter"
-            textSize = 13f
+            text = "☑ Filter"
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             isFocusable = true
-            background = focusableCardBg(cBlue, 10)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 10)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener {
                 openCategoryFilterDialog(portal, ContentSection.LIVE) { renderScreen() }
             }
@@ -859,23 +1105,42 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(editBtn)
         col.addView(topBar)
 
-        col.addView(TextView(this).apply {
-            text = "📅  ${portal.expiry}"
-            textSize = 13f
-            setTextColor(cTextSecondary)
-            setPadding(0, 0, 0, dp(16))
+        val statusPill = TextView(this).apply {
+            text = "●  ${portal.expiry}"
+            textSize = 12f
+            setTextColor(cEmerald)
+            background = borderedBg(0x1810B981, 0x4410B981, 20, 1)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+        }
+        col.addView(statusPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(18)
         })
 
-        col.addView(makeSectionCard("📺", "#2C2C3E", "Live") {
-            openSectionCategories(ContentSection.LIVE)
-        })
+        col.addView(
+            makePremiumHeroCard(
+                badgeText = "LIVE",
+                gradColors = intArrayOf(Color.parseColor("#1E3A8A"), Color.parseColor("#0284C7")),
+                title = "Live TV",
+                subtitle = "HD & 4K Global Channels, Sports & News"
+            ) { openSectionCategories(ContentSection.LIVE) }
+        )
         if (portal.type != PortalType.M3U) {
-            col.addView(makeSectionCard("🎬", "#3A2B26", "Videos") {
-                openSectionCategories(ContentSection.VOD)
-            })
-            col.addView(makeSectionCard("🖥", "#382635", "Series") {
-                openSectionCategories(ContentSection.SERIES)
-            })
+            col.addView(
+                makePremiumHeroCard(
+                    badgeText = "VOD",
+                    gradColors = intArrayOf(Color.parseColor("#7C2D12"), Color.parseColor("#EA580C")),
+                    title = "Movies",
+                    subtitle = "Latest Cinema, Bollywood & Multi-Audio Films"
+                ) { openSectionCategories(ContentSection.VOD) }
+            )
+            col.addView(
+                makePremiumHeroCard(
+                    badgeText = "SHOWS",
+                    gradColors = intArrayOf(Color.parseColor("#4C1D95"), Color.parseColor("#9333EA")),
+                    title = "Web Series",
+                    subtitle = "Complete Seasons & Auto-Play Episodes"
+                ) { openSectionCategories(ContentSection.SERIES) }
+            )
         }
 
         val cwList = store.getContinueWatching(portal.id)
@@ -885,14 +1150,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         val favList = store.getFavorites(portal.id)
-        col.addView(sectionHeader("Favourite Channels"))
+        col.addView(sectionHeader("Favourite Channels & Movies"))
         if (favList.isEmpty()) {
-            col.addView(TextView(this).apply {
-                text = "Tap ★ on any channel to pin it here."
+            val hintCard = TextView(this).apply {
+                text = "★  Tap the star icon on any channel or movie to pin it here."
                 textSize = 13f
                 setTextColor(cTextSecondary)
-                setPadding(0, dp(4), 0, dp(12))
-            })
+                background = borderedBg(cCard, cBorder, 14, 1)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }
+            col.addView(hintCard)
         } else {
             col.addView(buildHorizontalMediaRow(portal, favList))
         }
@@ -901,34 +1168,60 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(scroll, matchParams())
     }
 
-    private fun makeSectionCard(icon: String, badgeHex: String, label: String, onClick: () -> Unit): View {
+    private fun makePremiumHeroCard(
+        badgeText: String,
+        gradColors: IntArray,
+        title: String,
+        subtitle: String,
+        onClick: () -> Unit
+    ): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isFocusable = true
-            background = focusableCardBg(cCard, 16)
-            setPadding(dp(14), dp(14), dp(16), dp(14))
+            background = focusableGlassCardBg(18)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             setOnClickListener { onClick() }
         }
+        attachFocusZoom(card)
+
         val badge = TextView(this).apply {
-            text = icon
-            textSize = 20f
+            text = badgeText
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor(badgeHex), 12)
+            background = gradientBg(gradColors, 14)
         }
-        card.addView(badge, LinearLayout.LayoutParams(dp(46), dp(46)))
-        card.addView(TextView(this).apply {
-            text = label
-            textSize = 17f
+        card.addView(badge, LinearLayout.LayoutParams(dp(54), dp(54)))
+
+        val txtCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(8), 0)
+        }
+        txtCol.addView(TextView(this).apply {
+            text = title
+            textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
-            setPadding(dp(16), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(TextView(this).apply {
-            text = "›"
-            textSize = 22f
-            setTextColor(cTextSecondary)
         })
+        txtCol.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 12f
+            setTextColor(cTextSecondary)
+            setPadding(0, dp(3), 0, 0)
+        })
+        card.addView(txtCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val arrow = TextView(this).apply {
+            text = "›"
+            textSize = 20f
+            setTextColor(cTextPrimary)
+            gravity = Gravity.CENTER
+            background = roundedBg(cCardElevated, 10)
+        }
+        card.addView(arrow, LinearLayout.LayoutParams(dp(34), dp(34)))
+
         return card.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
@@ -940,11 +1233,15 @@ class MainActivity : AppCompatActivity() {
         val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         items.take(20).forEach { item ->
+            val isPoster = item.section != ContentSection.LIVE
+            val cardW = if (isPoster) dp(122) else dp(134)
+            val imgH = if (isPoster) dp(180) else dp(82)
+
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 isFocusable = true
-                background = focusableCardBg(cCard, 14)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = focusableGlassCardBg(14)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 setOnClickListener {
                     activeSection = item.section
                     if (item.isSeriesContainer) {
@@ -959,20 +1256,36 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            val img = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(cCardElevated)
-                if (item.logo.isNotBlank()) load(item.logo)
+            attachFocusZoom(card)
+
+            val imgHolder = FrameLayout(this).apply {
+                background = roundedBg(cCardElevated, 10)
+                clipToOutline = true
             }
-            card.addView(img, LinearLayout.LayoutParams(dp(120), dp(76)))
+            val fallbackTxt = TextView(this).apply {
+                text = item.name.take(2).uppercase(Locale.US)
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(cTextSecondary)
+                gravity = Gravity.CENTER
+            }
+            val img = ImageView(this).apply {
+                scaleType = if (isPoster) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+            }
+            imgHolder.addView(fallbackTxt, matchParams())
+            imgHolder.addView(img, matchParams())
+            if (item.logo.isNotBlank()) img.load(item.logo)
+
+            card.addView(imgHolder, LinearLayout.LayoutParams(cardW, imgH))
             card.addView(TextView(this).apply {
                 text = item.name
                 textSize = 12f
+                setTypeface(null, Typeface.BOLD)
                 setTextColor(cTextPrimary)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(6), 0, 0)
-            }, LinearLayout.LayoutParams(dp(120), ViewGroup.LayoutParams.WRAP_CONTENT))
+                setPadding(0, dp(7), 0, 0)
+            }, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT))
 
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = dp(10)
@@ -983,7 +1296,7 @@ class MainActivity : AppCompatActivity() {
         return hScroll
     }
 
-    // ==================== 3. CATEGORIES SCREEN (Respects Tick Filter) ====================
+    // ==================== 3. CATEGORIES SCREEN ====================
     private fun openSectionCategories(section: ContentSection) {
         val portal = activePortal ?: return
         activeSection = section
@@ -1030,8 +1343,8 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(makeRemoteIconButton("←") { onBackPressedDispatcher.onBackPressed() })
         val secTitle = when (activeSection) {
             ContentSection.LIVE -> "Live TV"
-            ContentSection.VOD -> "Videos"
-            ContentSection.SERIES -> "Series"
+            ContentSection.VOD -> "Movies"
+            ContentSection.SERIES -> "Web Series"
         }
         topBar.addView(TextView(this).apply {
             text = secTitle
@@ -1043,12 +1356,12 @@ class MainActivity : AppCompatActivity() {
 
         val filterBtn = TextView(this).apply {
             text = "☑ Filter"
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             isFocusable = true
-            background = focusableCardBg(cBlue, 10)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 10)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener {
                 openCategoryFilterDialog(portal, activeSection) {
                     openSectionCategories(activeSection)
@@ -1058,14 +1371,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(filterBtn)
         col.addView(topBar)
 
-        val searchBox = EditText(this).apply {
-            hint = "Search categories..."
-            setSingleLine(true)
-            setTextColor(cTextPrimary)
-            setHintTextColor(cTextSecondary)
-            background = focusableCardBg(cCard, 12)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
+        val searchBox = styledDialogInput("Search categories...", "")
         col.addView(searchBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(12)
         })
@@ -1074,7 +1380,7 @@ class MainActivity : AppCompatActivity() {
             col.addView(TextView(this).apply {
                 text = "Error: $categoriesError"
                 textSize = 14f
-                setTextColor(Color.parseColor("#FF453A"))
+                setTextColor(Color.parseColor("#F87171"))
                 setPadding(dp(8), dp(24), dp(8), dp(12))
             })
             val retryBtn = TextView(this).apply {
@@ -1084,7 +1390,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
                 isFocusable = true
-                background = focusableCardBg(cBlue, 12)
+                background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
                 setPadding(dp(20), dp(12), dp(20), dp(12))
                 setOnClickListener { openSectionCategories(activeSection) }
             }
@@ -1111,20 +1417,26 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
-                    background = focusableCardBg(cCard, 14)
+                    background = focusableGlassCardBg(15)
                     setPadding(dp(14), dp(13), dp(16), dp(13))
                     setOnClickListener { openCategoryItems(cat) }
                 }
+                attachFocusZoom(card)
+
                 val folderBadge = TextView(this).apply {
-                    text = "📁"
-                    textSize = 18f
+                    text = if (cat.id == "ALL") "★" else "▤"
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    background = roundedBg(cBlue, 10)
+                    background = gradientBg(
+                        if (cat.id == "ALL") intArrayOf(cAccentPurple, cAccent) else intArrayOf(cAccent, cAccentCyan),
+                        11
+                    )
                 }
                 card.addView(folderBadge, LinearLayout.LayoutParams(dp(42), dp(42)))
                 card.addView(TextView(this).apply {
                     text = cat.title
-                    textSize = 15f
+                    textSize = 14.5f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextPrimary)
                     setPadding(dp(14), 0, dp(8), 0)
@@ -1147,7 +1459,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(col, matchParams())
     }
 
-    // ==================== 4. CHANNELS / MOVIES / EPISODES + LARGER INLINE PLAYER ====================
+    // ==================== 4. CHANNELS / MOVIES / EPISODES + INLINE PLAYER ====================
     private fun openCategoryItems(cat: CategoryItem) {
         val portal = activePortal ?: return
         activeCategory = cat
@@ -1233,7 +1545,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(makeRemoteIconButton("←") { onBackPressedDispatcher.onBackPressed() })
         topBar.addView(TextView(this).apply {
             text = if (isEpisodes) (activeSeries?.name ?: "Episodes") else (activeCategory?.title ?: "Channels")
-            textSize = 20f
+            textSize = 19f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
             maxLines = 1
@@ -1250,22 +1562,13 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(sortBtn)
         col.addView(topBar)
 
-        // Larger inline mini-player (~36% of screen height) so movies/channels preview clearly
         val inlineHeight = (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceAtLeast(dp(280))
         val inlineBox = buildInlinePlayerBox()
         col.addView(inlineBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, inlineHeight).apply {
             bottomMargin = dp(10)
         })
 
-        val searchInput = EditText(this).apply {
-            hint = if (isEpisodes) "Search episodes..." else "Search channels / movies..."
-            setText(searchQuery)
-            setSingleLine(true)
-            setTextColor(cTextPrimary)
-            setHintTextColor(cTextSecondary)
-            background = focusableCardBg(cCard, 12)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
+        val searchInput = styledDialogInput(if (isEpisodes) "Search episodes..." else "Search channels or movies...", searchQuery)
         col.addView(searchInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(10)
         })
@@ -1294,7 +1597,7 @@ class MainActivity : AppCompatActivity() {
         val recycler = RecyclerView(this).apply {
             layoutManager = if (store.isGridView) GridLayoutManager(this@MainActivity, 2) else LinearLayoutManager(this@MainActivity)
         }
-        val adapter = MediaAdapter(portal, store.isGridView)
+        val adapter = MediaAdapter(portal, store.isGridView, isEpisodes)
         recycler.adapter = adapter
 
         searchInput.addTextChangedListener(SimpleWatcher {
@@ -1309,7 +1612,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildInlinePlayerBox(): FrameLayout {
         val box = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            background = borderedBg(Color.BLACK, cBorder, 14, 1)
+            clipToOutline = true
             visibility = if (currentPlayingItem != null) View.VISIBLE else View.GONE
         }
         playerContainer = box
@@ -1324,11 +1628,11 @@ class MainActivity : AppCompatActivity() {
 
         val closeBtn = TextView(this).apply {
             text = "✕"
-            textSize = 15f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             isFocusable = true
-            background = focusableCardBg(0x991C1C1E.toInt(), 8)
+            background = borderedBg(0xBB131927.toInt(), cBorder, 8, 1)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             visibility = if (isFullscreen) View.GONE else View.VISIBLE
             setOnClickListener { stopInlinePlayer() }
@@ -1391,11 +1695,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun makePlayerPillButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
-        textSize = 12f
+        textSize = 11.5f
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.WHITE)
         isFocusable = true
-        background = focusableCardBg(0xAA1C1C1E.toInt(), 8)
+        background = borderedBg(0xCC131927.toInt(), cBorder, 8, 1)
         setPadding(dp(9), dp(6), dp(9), dp(6))
         setOnClickListener { onClick(this) }
     }
@@ -1585,7 +1889,7 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    // ==================== 5. SETTINGS SCREEN ====================
+    // ==================== 5. PREMIUM SETTINGS SCREEN ====================
     private fun showSettingsScreen() {
         val scroll = ScrollView(this)
         val col = LinearLayout(this).apply {
@@ -1608,30 +1912,30 @@ class MainActivity : AppCompatActivity() {
         })
         col.addView(topBar)
 
-        col.addView(settingsLabel("VIDEO PLAYER"))
+        col.addView(settingsLabel("VIDEO ENGINE"))
         val playerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(cCard, 16)
+            background = borderedBg(cCard, cBorder, 16, 1)
         }
-        playerCard.addView(makePlayerChoiceRow("Built-in Player (Max Quality)", "▶", !store.useVlcPlayer) {
+        playerCard.addView(makePlayerChoiceRow("Nova Ultra ExoPlayer (4K / HDR)", "▶", !store.useVlcPlayer) {
             store.useVlcPlayer = false
             renderScreen()
         })
-        playerCard.addView(makePlayerChoiceRow("VLC Player", "🟠", store.useVlcPlayer) {
+        playerCard.addView(makePlayerChoiceRow("External VLC Player", "◈", store.useVlcPlayer) {
             store.useVlcPlayer = true
             renderScreen()
         })
         col.addView(playerCard)
 
-        col.addView(settingsLabel("PLAYBACK"))
+        col.addView(settingsLabel("PLAYBACK & PIP"))
         val playbackCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(cCard, 16)
+            background = borderedBg(cCard, cBorder, 16, 1)
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         val autoNextSwitch = Switch(this).apply {
             text = "Auto-play Next Episode"
-            textSize = 16f
+            textSize = 15.5f
             setTextColor(cTextPrimary)
             isFocusable = true
             isChecked = store.autoNextEpisode
@@ -1641,10 +1945,10 @@ class MainActivity : AppCompatActivity() {
         playbackCard.addView(autoNextSwitch)
 
         val pipRow = TextView(this).apply {
-            text = "Picture-in-Picture  (Press Home while playing)"
-            textSize = 14f
+            text = "Picture-in-Picture  •  Press Home while playing"
+            textSize = 13f
             setTextColor(cTextSecondary)
-            setPadding(0, dp(8), 0, dp(10))
+            setPadding(0, dp(6), 0, dp(10))
         }
         playbackCard.addView(pipRow)
         col.addView(playbackCard)
@@ -1652,12 +1956,12 @@ class MainActivity : AppCompatActivity() {
         col.addView(settingsLabel("WATCH HISTORY"))
         val historyCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(cCard, 16)
+            background = borderedBg(cCard, cBorder, 16, 1)
             setPadding(dp(14), dp(8), dp(14), dp(8))
         }
         val historySwitch = Switch(this).apply {
-            text = "Track Watch History"
-            textSize = 16f
+            text = "Track Continue Watching"
+            textSize = 15.5f
             setTextColor(cTextPrimary)
             isFocusable = true
             isChecked = store.trackHistory
@@ -1669,15 +1973,16 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(settingsLabel("STORAGE"))
         val clearBtn = TextView(this).apply {
-            text = "🗑   Clear Image Cache"
-            textSize = 16f
+            text = "Clear Poster & Image Cache"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
             isFocusable = true
-            background = focusableCardBg(cCard, 16)
+            background = focusableGlassCardBg(16)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             setOnClickListener {
                 cacheDir.deleteRecursively()
-                toast("Cache cleared")
+                toast("Image cache cleared")
             }
         }
         col.addView(clearBtn)
@@ -1691,128 +1996,168 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isFocusable = true
-            background = focusableCardBg(cCard, 14)
+            background = focusableGlassCardBg(14)
             setPadding(dp(14), dp(14), dp(16), dp(14))
             setOnClickListener { onClick() }
             addView(TextView(this@MainActivity).apply {
                 text = icon
-                textSize = 18f
+                textSize = 16f
+                setTextColor(cAccentCyan)
                 setPadding(0, 0, dp(12), 0)
             })
             addView(TextView(this@MainActivity).apply {
                 text = title
-                textSize = 16f
+                textSize = 15.5f
                 setTextColor(cTextPrimary)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(this@MainActivity).apply {
                 text = if (selected) "✓" else ""
                 textSize = 18f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(cBlue)
+                setTextColor(cAccentCyan)
             })
         }
     }
 
-    // ==================== RECYCLERVIEW ADAPTER (TV Remote Focusable) ====================
+    // ==================== NETFLIX-STYLE 2:3 POSTER & CHANNEL ADAPTER ====================
     private inner class MediaAdapter(
         private val portal: PortalProfile,
-        private val gridMode: Boolean
+        private val gridMode: Boolean,
+        private val isEpisodes: Boolean
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
         inner class VH(
             val root: LinearLayout,
             val logo: ImageView,
+            val fallbackText: TextView,
             val name: TextView,
             val sub: TextView,
             val star: TextView
         ) : RecyclerView.ViewHolder(root)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val isPosterSection = activeSection != ContentSection.LIVE && !isEpisodes
+
             return if (gridMode) {
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     isFocusable = true
-                    background = focusableCardBg(cCard, 14)
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = focusableGlassCardBg(14)
+                    setPadding(dp(7), dp(7), dp(7), dp(10))
                     layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         setMargins(dp(5), dp(5), dp(5), dp(5))
                     }
                 }
-                val topBox = FrameLayout(this@MainActivity)
+                attachFocusZoom(card)
+
+                val topBox = FrameLayout(this@MainActivity).apply {
+                    background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 11)
+                    clipToOutline = true
+                }
+                // Full 2:3 cinema aspect height (255dp) so movie posters never crop top/bottom
+                val imgHeight = if (isPosterSection) dp(255) else dp(100)
+
+                val fallbackText = TextView(this@MainActivity).apply {
+                    textSize = 24f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(cTextSecondary)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                }
                 val logo = ImageView(this@MainActivity).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setBackgroundColor(cCardElevated)
+                    scaleType = if (isPosterSection) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
                 }
                 val star = TextView(this@MainActivity).apply {
-                    textSize = 18f
+                    textSize = 17f
                     isFocusable = true
-                    background = focusableCardBg(Color.TRANSPARENT, 8)
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    background = borderedBg(0xBB07090F.toInt(), cBorder, 8, 1)
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
                 }
-                topBox.addView(logo, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(90)))
-                topBox.addView(star, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-                card.addView(topBox)
+                topBox.addView(fallbackText, matchParams())
+                topBox.addView(logo, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgHeight))
+                topBox.addView(star, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                    topMargin = dp(6)
+                    rightMargin = dp(6)
+                })
+                card.addView(topBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgHeight))
 
                 val name = TextView(this@MainActivity).apply {
-                    textSize = 14f
+                    textSize = 13.5f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextPrimary)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, dp(8), 0, dp(2))
+                    setPadding(dp(3), dp(8), dp(3), dp(2))
                 }
                 val sub = TextView(this@MainActivity).apply {
-                    textSize = 12f
-                    setTextColor(cTextSecondary)
+                    textSize = 11f
+                    setTextColor(cAccentCyan)
+                    setPadding(dp(3), 0, dp(3), 0)
                 }
                 card.addView(name)
                 card.addView(sub)
-                VH(card, logo, name, sub, star)
+                VH(card, logo, fallbackText, name, sub, star)
             } else {
                 val row = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
-                    background = focusableCardBg(cCard, 14)
-                    setPadding(dp(12), dp(10), dp(14), dp(10))
+                    background = focusableGlassCardBg(14)
+                    setPadding(dp(10), dp(10), dp(14), dp(10))
                     layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = dp(8)
                     }
                 }
-                val logo = ImageView(this@MainActivity).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    background = roundedBg(cCardElevated, 10)
+                attachFocusZoom(row)
+
+                // Large 2:3 poster thumbnail (68x102dp) in List View
+                val thumbW = if (isPosterSection) dp(68) else dp(58)
+                val thumbH = if (isPosterSection) dp(102) else dp(58)
+                val thumbBox = FrameLayout(this@MainActivity).apply {
+                    background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 10)
+                    clipToOutline = true
                 }
-                row.addView(logo, LinearLayout.LayoutParams(dp(54), dp(54)))
+                val fallbackText = TextView(this@MainActivity).apply {
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(cTextSecondary)
+                    gravity = Gravity.CENTER
+                }
+                val logo = ImageView(this@MainActivity).apply {
+                    scaleType = if (isPosterSection) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+                }
+                thumbBox.addView(fallbackText, matchParams())
+                thumbBox.addView(logo, matchParams())
+                row.addView(thumbBox, LinearLayout.LayoutParams(thumbW, thumbH))
 
                 val textCol = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), 0, dp(8), 0)
+                    setPadding(dp(14), 0, dp(8), 0)
                 }
                 val name = TextView(this@MainActivity).apply {
-                    textSize = 15f
+                    textSize = 15.5f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextPrimary)
-                    maxLines = 1
+                    maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                 }
                 val sub = TextView(this@MainActivity).apply {
-                    textSize = 12f
-                    setTextColor(cTextSecondary)
-                    setPadding(0, dp(2), 0, 0)
+                    textSize = 11.5f
+                    setTextColor(cAccentCyan)
+                    setPadding(0, dp(4), 0, 0)
                 }
                 textCol.addView(name)
                 textCol.addView(sub)
                 row.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
                 val star = TextView(this@MainActivity).apply {
-                    textSize = 22f
+                    textSize = 21f
                     isFocusable = true
-                    background = focusableCardBg(Color.TRANSPARENT, 8)
+                    background = focusableGlassCardBg(8)
                     setPadding(dp(8), dp(4), dp(8), dp(4))
                 }
                 row.addView(star)
-                VH(row, logo, name, sub, star)
+                VH(row, logo, fallbackText, name, sub, star)
             }
         }
 
@@ -1821,11 +2166,25 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = displayedItems[position]
             holder.name.text = item.name
-            holder.sub.text = if (item.isSeriesContainer) "Tap to view episodes" else "Ch ${item.number}"
+            holder.fallbackText.text = item.name.take(2).uppercase(Locale.US)
+            holder.sub.text = when {
+                item.isSeriesContainer -> "SERIES • View Episodes"
+                isEpisodes -> "EPISODE ${item.number}"
+                activeSection == ContentSection.VOD -> "MOVIE • HD"
+                else -> "LIVE • CH ${item.number}"
+            }
+
             if (item.logo.isNotBlank()) {
-                holder.logo.load(item.logo)
+                holder.logo.visibility = View.VISIBLE
+                holder.logo.load(item.logo) {
+                    listener(
+                        onError = { _, _ -> holder.logo.visibility = View.GONE },
+                        onSuccess = { _, _ -> holder.logo.visibility = View.VISIBLE }
+                    )
+                }
             } else {
                 holder.logo.setImageDrawable(null)
+                holder.logo.visibility = View.GONE
             }
 
             val isFav = store.isFavorite(portal.id, item)
@@ -1877,59 +2236,118 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ==================== UI & TV REMOTE FOCUS HELPERS ====================
+    // ==================== PREMIUM UI & ANIMATION HELPERS ====================
+    private fun attachFocusZoom(view: View) {
+        view.setOnFocusChangeListener { v, hasFocus ->
+            val scale = if (hasFocus) 1.025f else 1.0f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+        }
+    }
+
     private fun roundedBg(color: Int, radiusDp: Int) = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(radiusDp).toFloat()
         setColor(color)
     }
 
-    private fun focusableCardBg(baseColor: Int, radiusDp: Int) = StateListDrawable().apply {
+    private fun borderedBg(fillColor: Int, strokeColor: Int, radiusDp: Int, strokeDp: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(fillColor)
+        setStroke(dp(strokeDp), strokeColor)
+    }
+
+    private fun gradientBg(colors: IntArray, radiusDp: Int) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        colors
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radiusDp).toFloat()
+    }
+
+    private fun borderedGradientBg(colors: IntArray, strokeColor: Int, radiusDp: Int, strokeDp: Int) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        colors
+    ).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(strokeDp), strokeColor)
+    }
+
+    private fun focusableGlassCardBg(radiusDp: Int) = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
-            setColor(if (baseColor == Color.TRANSPARENT) 0x330A84FF else cCardFocused)
-            setStroke(dp(2), cBlue)
+            setColor(cCardFocused)
+            setStroke(dp(2), cAccentCyan)
         })
         addState(intArrayOf(), GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
-            setColor(baseColor)
+            setColor(cCard)
+            setStroke(dp(1), cBorder)
+        })
+    }
+
+    private fun focusableGradientBg(colors: IntArray, radiusDp: Int) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            colors
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(2), Color.WHITE)
+        })
+        addState(intArrayOf(), GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            colors
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
         })
     }
 
     private fun makeRemoteIconButton(symbol: String, onClick: () -> Unit) = TextView(this).apply {
         text = symbol
-        textSize = 22f
+        textSize = 19f
         setTextColor(cTextPrimary)
+        gravity = Gravity.CENTER
         isFocusable = true
-        background = focusableCardBg(Color.TRANSPARENT, 10)
-        setPadding(dp(10), dp(4), dp(10), dp(4))
+        background = focusableGlassCardBg(11)
+        setPadding(dp(11), dp(6), dp(11), dp(6))
         setOnClickListener { onClick() }
     }
 
-    private fun dialogInput(hintText: String, initial: String) = EditText(this).apply {
+    private fun styledDialogInput(hintText: String, initial: String) = EditText(this).apply {
         hint = hintText
         setText(initial)
+        textSize = 14f
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        setTextColor(Color.WHITE)
-        setHintTextColor(Color.GRAY)
+        setTextColor(cTextPrimary)
+        setHintTextColor(cTextSecondary)
+        background = focusableGlassCardBg(12)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
     }
+
+    private fun inputLp() = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = dp(10) }
 
     private fun sectionHeader(title: String) = TextView(this).apply {
         text = title
-        textSize = 17f
+        textSize = 16.5f
         setTypeface(null, Typeface.BOLD)
         setTextColor(cTextPrimary)
-        setPadding(0, dp(16), 0, dp(10))
+        setPadding(dp(2), dp(18), 0, dp(10))
     }
 
     private fun settingsLabel(title: String) = TextView(this).apply {
         text = title
-        textSize = 12f
+        textSize = 11.5f
         setTypeface(null, Typeface.BOLD)
-        setTextColor(cTextSecondary)
+        setTextColor(cAccentCyan)
         setPadding(dp(4), dp(18), 0, dp(8))
     }
 

@@ -1264,14 +1264,14 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         items.take(20).forEach { item ->
             val isPoster = item.section != ContentSection.LIVE
-            val cardW = if (isPoster) dp(122) else dp(134)
-            val imgH = if (isPoster) dp(180) else dp(82)
+            val cardW = if (isPoster) dp(112) else dp(134)
+            val imgH = if (isPoster) dp(168) else dp(82)
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 isFocusable = true
                 background = focusableGlassCardBg(14)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setPadding(dp(7), dp(7), dp(7), dp(8))
                 setOnClickListener {
                     activeSection = item.section
                     if (item.isSeriesContainer) {
@@ -1300,7 +1300,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
             }
             val img = ImageView(this).apply {
-                scaleType = if (isPoster) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+                scaleType = if (isPoster) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
             }
             imgHolder.addView(fallbackTxt, matchParams())
             imgHolder.addView(img, matchParams())
@@ -1561,11 +1561,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getGridSpanCount(isPosterSection: Boolean): Int {
+        val isLandscapeOrTv = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+                resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels
+        return if (isPosterSection) {
+            if (isLandscapeOrTv) 5 else 3
+        } else {
+            if (isLandscapeOrTv) 4 else 2
+        }
+    }
+
     private fun showItemsScreen(isEpisodes: Boolean) {
         val portal = activePortal ?: return
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(8))
+            setPadding(dp(12), dp(12), dp(12), dp(8))
         }
 
         val topBar = LinearLayout(this).apply {
@@ -1584,7 +1594,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), 0, dp(6), 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Dedicated TV-Remote friendly Fullscreen Button in Top Bar when playing
         val fsTopBtn = TextView(this).apply {
             text = "⛶ Fullscreen"
             textSize = 12.5f
@@ -1646,10 +1655,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val isPosterSection = activeSection != ContentSection.LIVE && !isEpisodes
+        val spanCount = getGridSpanCount(isPosterSection)
+
         val recycler = RecyclerView(this).apply {
-            layoutManager = if (store.isGridView) GridLayoutManager(this@MainActivity, 2) else LinearLayoutManager(this@MainActivity)
+            layoutManager = if (store.isGridView) {
+                GridLayoutManager(this@MainActivity, spanCount)
+            } else {
+                LinearLayoutManager(this@MainActivity)
+            }
         }
-        val adapter = MediaAdapter(portal, store.isGridView, isEpisodes)
+        val adapter = MediaAdapter(portal, store.isGridView, isEpisodes, spanCount)
         recycler.adapter = adapter
 
         searchInput.addTextChangedListener(SimpleWatcher {
@@ -1897,7 +1913,6 @@ class MainActivity : AppCompatActivity() {
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
             fullscreenContainer.bringToFront()
-            // Hide background list so TV remote D-pad never jumps to hidden items behind video
             contentContainer.visibility = View.GONE
 
             miniCloseBtn?.visibility = View.GONE
@@ -2085,11 +2100,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== NETFLIX-STYLE 2:3 POSTER & CHANNEL ADAPTER ====================
+    // ==================== 3-COL / 5-COL ZERO-STRETCH 2:3 POSTER ADAPTER ====================
     private inner class MediaAdapter(
         private val portal: PortalProfile,
         private val gridMode: Boolean,
-        private val isEpisodes: Boolean
+        private val isEpisodes: Boolean,
+        private val spanCount: Int
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
         inner class VH(
@@ -2108,56 +2124,68 @@ class MainActivity : AppCompatActivity() {
                 val card = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     isFocusable = true
-                    background = focusableGlassCardBg(14)
-                    setPadding(dp(7), dp(7), dp(7), dp(10))
+                    background = focusableGlassCardBg(12)
+                    setPadding(dp(5), dp(5), dp(5), dp(8))
                     layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        setMargins(dp(5), dp(5), dp(5), dp(5))
+                        setMargins(dp(4), dp(4), dp(4), dp(4))
                     }
                 }
                 attachFocusZoom(card)
 
+                // Exact proportional height based on actual column width so posters NEVER stretch
+                val availableWidth = resources.displayMetrics.widthPixels - dp(24) - (spanCount * dp(18))
+                val colWidth = (availableWidth / spanCount).coerceAtLeast(dp(80))
+                val imgHeight = if (isPosterSection) {
+                    (colWidth * 1.48f).toInt() // Exact 2:3 movie poster ratio
+                } else {
+                    (colWidth * 0.65f).toInt().coerceAtLeast(dp(80))
+                }
+
                 val topBox = FrameLayout(this@MainActivity).apply {
-                    background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 11)
+                    background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 9)
                     clipToOutline = true
                 }
-                val imgHeight = if (isPosterSection) dp(255) else dp(100)
 
                 val fallbackText = TextView(this@MainActivity).apply {
-                    textSize = 24f
+                    textSize = 18f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextSecondary)
                     gravity = Gravity.CENTER
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
                 }
                 val logo = ImageView(this@MainActivity).apply {
-                    scaleType = if (isPosterSection) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+                    // CENTER_CROP keeps natural aspect ratio without stretching
+                    scaleType = if (isPosterSection) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                    if (!isPosterSection) setPadding(dp(8), dp(8), dp(8), dp(8))
                 }
                 val star = TextView(this@MainActivity).apply {
-                    textSize = 17f
+                    textSize = 14f
                     isFocusable = true
-                    background = focusableGlassCardBg(8)
-                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    background = focusableGlassCardBg(7)
+                    setPadding(dp(6), dp(1), dp(6), dp(1))
                 }
                 topBox.addView(fallbackText, matchParams())
                 topBox.addView(logo, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgHeight))
                 topBox.addView(star, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                    topMargin = dp(6)
-                    rightMargin = dp(6)
+                    topMargin = dp(5)
+                    rightMargin = dp(5)
                 })
                 card.addView(topBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, imgHeight))
 
                 val name = TextView(this@MainActivity).apply {
-                    textSize = 13.5f
+                    textSize = if (spanCount >= 3) 12f else 13.5f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextPrimary)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(3), dp(8), dp(3), dp(2))
+                    setPadding(dp(2), dp(6), dp(2), dp(1))
                 }
                 val sub = TextView(this@MainActivity).apply {
-                    textSize = 11f
+                    textSize = 10f
                     setTextColor(cAccentCyan)
-                    setPadding(dp(3), 0, dp(3), 0)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(2), 0, dp(2), 0)
                 }
                 card.addView(name)
                 card.addView(sub)
@@ -2175,8 +2203,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 attachFocusZoom(row)
 
-                val thumbW = if (isPosterSection) dp(68) else dp(58)
-                val thumbH = if (isPosterSection) dp(102) else dp(58)
+                val thumbW = if (isPosterSection) dp(64) else dp(58)
+                val thumbH = if (isPosterSection) dp(96) else dp(58)
                 val thumbBox = FrameLayout(this@MainActivity).apply {
                     background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 10)
                     clipToOutline = true
@@ -2188,7 +2216,7 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                 }
                 val logo = ImageView(this@MainActivity).apply {
-                    scaleType = if (isPosterSection) ImageView.ScaleType.FIT_XY else ImageView.ScaleType.FIT_CENTER
+                    scaleType = if (isPosterSection) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                 }
                 thumbBox.addView(fallbackText, matchParams())
                 thumbBox.addView(logo, matchParams())
@@ -2233,11 +2261,11 @@ class MainActivity : AppCompatActivity() {
             holder.name.text = item.name
             holder.fallbackText.text = item.name.take(2).uppercase(Locale.US)
             holder.sub.text = when {
-                item.isSeriesContainer -> "SERIES • View Episodes"
-                isCurrentlyPlaying && !store.useVlcPlayer -> "▶ PLAYING • Press OK again for Fullscreen"
+                item.isSeriesContainer -> if (gridMode) "SERIES" else "SERIES • View Episodes"
+                isCurrentlyPlaying && !store.useVlcPlayer -> if (gridMode) "▶ PLAYING" else "▶ PLAYING • Press OK again for Fullscreen"
                 isEpisodes -> "EPISODE ${item.number}"
                 activeSection == ContentSection.VOD -> "MOVIE • HD"
-                else -> "LIVE • CH ${item.number}"
+                else -> "CH ${item.number}"
             }
 
             if (item.logo.isNotBlank()) {
@@ -2265,7 +2293,6 @@ class MainActivity : AppCompatActivity() {
                 if (item.isSeriesContainer) {
                     openSeriesEpisodes(item)
                 } else if (isCurrentlyPlaying && !store.useVlcPlayer && !isFullscreen) {
-                    // Second click/OK on active movie or channel expands straight to Fullscreen!
                     toggleFullscreen(true)
                 } else {
                     val prevId = currentPlayingItem?.id

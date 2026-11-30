@@ -1909,6 +1909,8 @@ class MainActivity : AppCompatActivity() {
 
         if (enable) {
             (box.parent as? ViewGroup)?.removeView(box)
+            // Pure black background with no border so TV edges have zero bluish line
+            box.setBackgroundColor(Color.BLACK)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
@@ -1927,6 +1929,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(WindowInsetsCompat.Type.systemBars())
+            // Restore glass border for inline mini-player
+            box.background = borderedBg(Color.BLACK, cBorder, 14, 1)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.visibility = View.GONE
             contentContainer.visibility = View.VISIBLE
@@ -2132,11 +2136,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 attachFocusZoom(card)
 
-                // Exact proportional height based on actual column width so posters NEVER stretch
                 val availableWidth = resources.displayMetrics.widthPixels - dp(24) - (spanCount * dp(18))
                 val colWidth = (availableWidth / spanCount).coerceAtLeast(dp(80))
                 val imgHeight = if (isPosterSection) {
-                    (colWidth * 1.48f).toInt() // Exact 2:3 movie poster ratio
+                    (colWidth * 1.48f).toInt()
                 } else {
                     (colWidth * 0.65f).toInt().coerceAtLeast(dp(80))
                 }
@@ -2154,7 +2157,6 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dp(8), dp(8), dp(8), dp(8))
                 }
                 val logo = ImageView(this@MainActivity).apply {
-                    // CENTER_CROP keeps natural aspect ratio without stretching
                     scaleType = if (isPosterSection) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                     if (!isPosterSection) setPadding(dp(8), dp(8), dp(8), dp(8))
                 }

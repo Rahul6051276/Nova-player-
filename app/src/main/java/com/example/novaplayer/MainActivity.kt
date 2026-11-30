@@ -88,6 +88,8 @@ class MainActivity : AppCompatActivity() {
     private var playerView: PlayerView? = null
     private var playerSpinner: ProgressBar? = null
     private var miniCloseBtn: TextView? = null
+    private var topFullscreenBtn: TextView? = null
+    private var playerFullscreenBtn: TextView? = null
     private var currentPlayingItem: MediaContent? = null
     private var isFullscreen = false
     private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -97,11 +99,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contentContainer: FrameLayout
     private lateinit var fullscreenContainer: FrameLayout
 
-    // Premium Midnight Glass Palette
+    // Premium Midnight Glass Palette with High-Contrast TV Focus
     private val cBgTop = Color.parseColor("#07090F")
     private val cBgBottom = Color.parseColor("#0E1422")
     private val cCard = Color.parseColor("#131927")
-    private val cCardFocused = Color.parseColor("#1C263B")
+    private val cCardFocused = Color.parseColor("#243B63")
     private val cCardElevated = Color.parseColor("#1B2336")
     private val cBorder = Color.parseColor("#232E47")
     private val cAccent = Color.parseColor("#2563EB")
@@ -498,27 +500,27 @@ class MainActivity : AppCompatActivity() {
                 22,
                 1
             )
-            setPadding(dp(20), dp(20), dp(20), dp(18))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
         }
 
         card.addView(TextView(this).apply {
             text = titleText
-            textSize = 20f
+            textSize = 19f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cTextPrimary)
         })
         if (subtitleText.isNotBlank()) {
             card.addView(TextView(this).apply {
                 text = subtitleText
-                textSize = 13f
+                textSize = 12.5f
                 setTextColor(cTextSecondary)
-                setPadding(0, dp(3), 0, dp(14))
+                setPadding(0, dp(2), 0, dp(10))
             })
         }
         card.addView(bodyView)
 
         val outer = FrameLayout(this).apply {
-            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         dialog.setContentView(outer)
@@ -636,7 +638,7 @@ class MainActivity : AppCompatActivity() {
             text = "Cancel"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(cTextSecondary)
+            setTextColor(cTextPrimary)
             gravity = Gravity.CENTER
             isFocusable = true
             background = focusableGlassCardBg(12)
@@ -652,6 +654,9 @@ class MainActivity : AppCompatActivity() {
             background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
             setPadding(dp(18), dp(12), dp(18), dp(12))
         }
+        attachFocusZoom(cancelBtn)
+        attachFocusZoom(saveBtn)
+
         btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             rightMargin = dp(10)
         })
@@ -815,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(8))
         }
         val tabButtons = mutableMapOf<ContentSection, TextView>()
 
@@ -827,27 +832,35 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         val countLabel = TextView(this).apply {
-            textSize = 12.5f
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(cTextSecondary)
         }
         val selectAllBtn = TextView(this).apply {
             text = "Tick All"
-            textSize = 12.5f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cAccentCyan)
             isFocusable = true
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = focusableGlassCardBg(8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
         val clearAllBtn = TextView(this).apply {
             text = "Untick All"
-            textSize = 12.5f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#F87171"))
             isFocusable = true
-            setPadding(dp(10), dp(4), dp(4), dp(4))
+            background = focusableGlassCardBg(8)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
+        attachFocusZoom(selectAllBtn)
+        attachFocusZoom(clearAllBtn)
+
         actionRow.addView(countLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        actionRow.addView(selectAllBtn)
+        actionRow.addView(selectAllBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(8)
+        })
         actionRow.addView(clearAllBtn)
 
         val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -860,7 +873,11 @@ class MainActivity : AppCompatActivity() {
 
             tabButtons.forEach { (sec, btn) ->
                 val isActive = sec == selectedTab
-                btn.background = if (isActive) gradientBg(intArrayOf(cAccent, cAccentCyan), 10) else borderedBg(cCard, cBorder, 10, 1)
+                btn.background = if (isActive) {
+                    focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 10)
+                } else {
+                    focusableGlassCardBg(10)
+                }
                 btn.setTextColor(if (isActive) Color.WHITE else cTextSecondary)
             }
 
@@ -884,18 +901,23 @@ class MainActivity : AppCompatActivity() {
             visible.forEach { cat ->
                 val cb = CheckBox(this).apply {
                     text = cat.title
-                    textSize = 13.5f
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
                     setTextColor(cTextPrimary)
                     buttonTintList = ColorStateList.valueOf(cAccentCyan)
                     isFocusable = true
                     isChecked = selectedSet.contains(cat.id)
-                    setPadding(dp(8), dp(9), dp(8), dp(9))
+                    background = focusableCheckboxBg(10)
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
                     setOnCheckedChangeListener { _, isChecked ->
                         if (isChecked) selectedSet.add(cat.id) else selectedSet.remove(cat.id)
                         countLabel.text = "Selected: ${selectedSet.size} / ${allInTab.size}"
                     }
                 }
-                listCol.addView(cb)
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
+                listCol.addView(cb, lp)
             }
         }
 
@@ -907,17 +929,18 @@ class MainActivity : AppCompatActivity() {
             }
             val btn = TextView(this).apply {
                 text = label
-                textSize = 13f
+                textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 isFocusable = true
-                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setPadding(dp(12), dp(9), dp(12), dp(9))
                 setOnClickListener {
                     selectedTab = sec
                     searchInput.setText("")
                     refreshCheckboxes()
                 }
             }
+            attachFocusZoom(btn)
             tabButtons[sec] = btn
             tabRow.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 rightMargin = dp(6)
@@ -942,20 +965,22 @@ class MainActivity : AppCompatActivity() {
 
         searchInput.addTextChangedListener(SimpleWatcher { refreshCheckboxes() })
 
+        val listHeight = (resources.displayMetrics.heightPixels * 0.38f).toInt().coerceIn(dp(180), dp(250))
+
         if (catsBySection.size > 1) root.addView(tabRow)
         root.addView(searchInput)
         root.addView(actionRow)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(290)))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight))
 
         val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
         val showAllBtn = TextView(this).apply {
             text = "Show All"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(cTextSecondary)
+            setTextColor(cTextPrimary)
             gravity = Gravity.CENTER
             isFocusable = true
             background = focusableGlassCardBg(12)
@@ -971,6 +996,9 @@ class MainActivity : AppCompatActivity() {
             background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
             setPadding(dp(16), dp(11), dp(16), dp(11))
         }
+        attachFocusZoom(showAllBtn)
+        attachFocusZoom(applyBtn)
+
         footerRow.addView(showAllBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             rightMargin = dp(10)
         })
@@ -979,7 +1007,7 @@ class MainActivity : AppCompatActivity() {
 
         refreshCheckboxes()
 
-        val filterDialog = createGlassDialog("Filter Categories", "Tick only the groups you want to see", root)
+        val filterDialog = createGlassDialog("Filter Categories", "Use TV Remote Up/Down & OK to tick/untick", root)
         showAllBtn.setOnClickListener {
             for (sec in catsBySection.keys) store.saveSelectedCategoryIds(portal.id, sec, null)
             filterDialog.dismiss()
@@ -999,6 +1027,7 @@ class MainActivity : AppCompatActivity() {
             onComplete()
         }
         filterDialog.show()
+        tabButtons[selectedTab]?.post { tabButtons[selectedTab]?.requestFocus() }
     }
 
     private fun showPortalOptionsDialog(portal: PortalProfile) {
@@ -1096,6 +1125,7 @@ class MainActivity : AppCompatActivity() {
                 openCategoryFilterDialog(portal, ContentSection.LIVE) { renderScreen() }
             }
         }
+        attachFocusZoom(filterBtn)
         val editBtn = makeRemoteIconButton("✎") { showPortalFormDialog(portal.type, portal) }
         topBar.addView(backBtn)
         topBar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1368,6 +1398,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        attachFocusZoom(filterBtn)
         topBar.addView(filterBtn)
         col.addView(topBar)
 
@@ -1459,7 +1490,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(col, matchParams())
     }
 
-    // ==================== 4. CHANNELS / MOVIES / EPISODES + INLINE PLAYER ====================
+    // ==================== 4. CHANNELS / MOVIES / EPISODES + INLINE & FULLSCREEN PLAYER ====================
     private fun openCategoryItems(cat: CategoryItem) {
         val portal = activePortal ?: return
         activeCategory = cat
@@ -1553,16 +1584,37 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), 0, dp(6), 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        // Dedicated TV-Remote friendly Fullscreen Button in Top Bar when playing
+        val fsTopBtn = TextView(this).apply {
+            text = "⛶ Fullscreen"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            isFocusable = true
+            background = focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 10)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            visibility = if (currentPlayingItem != null && !store.useVlcPlayer) View.VISIBLE else View.GONE
+            setOnClickListener { toggleFullscreen(true) }
+        }
+        attachFocusZoom(fsTopBtn)
+        topFullscreenBtn = fsTopBtn
+
         val viewToggleBtn = makeRemoteIconButton(if (store.isGridView) "☰" else "⊞") {
             store.isGridView = !store.isGridView
             renderScreen()
         }
         val sortBtn = makeRemoteIconButton("⫶") { showSortDialog() }
-        topBar.addView(viewToggleBtn)
+
+        topBar.addView(fsTopBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(6)
+        })
+        topBar.addView(viewToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(6)
+        })
         topBar.addView(sortBtn)
         col.addView(topBar)
 
-        val inlineHeight = (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceAtLeast(dp(280))
+        val inlineHeight = (resources.displayMetrics.heightPixels * 0.36f).toInt().coerceAtLeast(dp(260))
         val inlineBox = buildInlinePlayerBox()
         col.addView(inlineBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, inlineHeight).apply {
             bottomMargin = dp(10)
@@ -1632,7 +1684,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             isFocusable = true
-            background = borderedBg(0xBB131927.toInt(), cBorder, 8, 1)
+            background = focusableGlassCardBg(8)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             visibility = if (isFullscreen) View.GONE else View.VISIBLE
             setOnClickListener { stopInlinePlayer() }
@@ -1667,9 +1719,10 @@ class MainActivity : AppCompatActivity() {
             playerView?.resizeMode = currentResizeMode
             (view as TextView).text = resizeLabel(currentResizeMode)
         }
-        val fsBtn = makePlayerPillButton("⛶") {
+        val fsBtn = makePlayerPillButton(if (isFullscreen) "🗗 Small" else "⛶ Full") {
             toggleFullscreen(!isFullscreen)
         }
+        playerFullscreenBtn = fsBtn
 
         rightControls.addView(audioBtn, pillMargin())
         rightControls.addView(subBtn, pillMargin())
@@ -1677,8 +1730,8 @@ class MainActivity : AppCompatActivity() {
         rightControls.addView(fsBtn)
 
         box.addView(rightControls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = dp(42)
-            rightMargin = dp(10)
+            bottomMargin = dp(44)
+            rightMargin = dp(12)
         })
 
         pv.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
@@ -1695,12 +1748,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun makePlayerPillButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
-        textSize = 11.5f
+        textSize = 12f
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.WHITE)
         isFocusable = true
-        background = borderedBg(0xCC131927.toInt(), cBorder, 8, 1)
-        setPadding(dp(9), dp(6), dp(9), dp(6))
+        background = focusableGlassCardBg(8)
+        setPadding(dp(10), dp(6), dp(10), dp(6))
         setOnClickListener { onClick(this) }
     }
 
@@ -1784,6 +1837,7 @@ class MainActivity : AppCompatActivity() {
         store.addContinueWatching(portal.id, item)
 
         playerContainer?.visibility = View.VISIBLE
+        topFullscreenBtn?.visibility = if (!store.useVlcPlayer) View.VISIBLE else View.GONE
         playerSpinner?.visibility = View.VISIBLE
 
         thread {
@@ -1829,6 +1883,7 @@ class MainActivity : AppCompatActivity() {
         player?.stop()
         currentPlayingItem = null
         playerContainer?.visibility = View.GONE
+        topFullscreenBtn?.visibility = View.GONE
     }
 
     private fun toggleFullscreen(enable: Boolean) {
@@ -1841,18 +1896,26 @@ class MainActivity : AppCompatActivity() {
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
+            fullscreenContainer.bringToFront()
+            // Hide background list so TV remote D-pad never jumps to hidden items behind video
+            contentContainer.visibility = View.GONE
+
             miniCloseBtn?.visibility = View.GONE
+            playerFullscreenBtn?.text = "🗗 Small"
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
             WindowCompat.setDecorFitsSystemWindows(window, false)
             insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
-            box.requestFocus()
+            playerView?.showController()
+            playerFullscreenBtn?.post { playerFullscreenBtn?.requestFocus() }
         } else {
             WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(WindowInsetsCompat.Type.systemBars())
             fullscreenContainer.removeAllViews()
             fullscreenContainer.visibility = View.GONE
+            contentContainer.visibility = View.VISIBLE
+            playerFullscreenBtn?.text = "⛶ Full"
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             renderScreen()
         }
@@ -1938,8 +2001,9 @@ class MainActivity : AppCompatActivity() {
             textSize = 15.5f
             setTextColor(cTextPrimary)
             isFocusable = true
+            background = focusableCheckboxBg(10)
             isChecked = store.autoNextEpisode
-            setPadding(0, dp(10), 0, dp(10))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             setOnCheckedChangeListener { _, checked -> store.autoNextEpisode = checked }
         }
         playbackCard.addView(autoNextSwitch)
@@ -1948,7 +2012,7 @@ class MainActivity : AppCompatActivity() {
             text = "Picture-in-Picture  •  Press Home while playing"
             textSize = 13f
             setTextColor(cTextSecondary)
-            setPadding(0, dp(6), 0, dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(10))
         }
         playbackCard.addView(pipRow)
         col.addView(playbackCard)
@@ -1964,8 +2028,9 @@ class MainActivity : AppCompatActivity() {
             textSize = 15.5f
             setTextColor(cTextPrimary)
             isFocusable = true
+            background = focusableCheckboxBg(10)
             isChecked = store.trackHistory
-            setPadding(0, dp(10), 0, dp(10))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             setOnCheckedChangeListener { _, checked -> store.trackHistory = checked }
         }
         historyCard.addView(historySwitch)
@@ -1985,6 +2050,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Image cache cleared")
             }
         }
+        attachFocusZoom(clearBtn)
         col.addView(clearBtn)
 
         scroll.addView(col)
@@ -2054,7 +2120,6 @@ class MainActivity : AppCompatActivity() {
                     background = gradientBg(intArrayOf(Color.parseColor("#1A2338"), Color.parseColor("#111726")), 11)
                     clipToOutline = true
                 }
-                // Full 2:3 cinema aspect height (255dp) so movie posters never crop top/bottom
                 val imgHeight = if (isPosterSection) dp(255) else dp(100)
 
                 val fallbackText = TextView(this@MainActivity).apply {
@@ -2070,7 +2135,7 @@ class MainActivity : AppCompatActivity() {
                 val star = TextView(this@MainActivity).apply {
                     textSize = 17f
                     isFocusable = true
-                    background = borderedBg(0xBB07090F.toInt(), cBorder, 8, 1)
+                    background = focusableGlassCardBg(8)
                     setPadding(dp(7), dp(2), dp(7), dp(2))
                 }
                 topBox.addView(fallbackText, matchParams())
@@ -2110,7 +2175,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 attachFocusZoom(row)
 
-                // Large 2:3 poster thumbnail (68x102dp) in List View
                 val thumbW = if (isPosterSection) dp(68) else dp(58)
                 val thumbH = if (isPosterSection) dp(102) else dp(58)
                 val thumbBox = FrameLayout(this@MainActivity).apply {
@@ -2165,10 +2229,12 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = displayedItems[position]
+            val isCurrentlyPlaying = currentPlayingItem?.id == item.id && currentPlayingItem?.section == item.section
             holder.name.text = item.name
             holder.fallbackText.text = item.name.take(2).uppercase(Locale.US)
             holder.sub.text = when {
                 item.isSeriesContainer -> "SERIES • View Episodes"
+                isCurrentlyPlaying && !store.useVlcPlayer -> "▶ PLAYING • Press OK again for Fullscreen"
                 isEpisodes -> "EPISODE ${item.number}"
                 activeSection == ContentSection.VOD -> "MOVIE • HD"
                 else -> "LIVE • CH ${item.number}"
@@ -2198,8 +2264,17 @@ class MainActivity : AppCompatActivity() {
             holder.root.setOnClickListener {
                 if (item.isSeriesContainer) {
                     openSeriesEpisodes(item)
+                } else if (isCurrentlyPlaying && !store.useVlcPlayer && !isFullscreen) {
+                    // Second click/OK on active movie or channel expands straight to Fullscreen!
+                    toggleFullscreen(true)
                 } else {
+                    val prevId = currentPlayingItem?.id
                     playMediaItem(portal, item)
+                    notifyItemChanged(position)
+                    if (prevId != null && prevId != item.id) {
+                        val oldIdx = displayedItems.indexOfFirst { it.id == prevId }
+                        if (oldIdx >= 0) notifyItemChanged(oldIdx)
+                    }
                 }
             }
         }
@@ -2236,11 +2311,11 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ==================== PREMIUM UI & ANIMATION HELPERS ====================
+    // ==================== HIGH-CONTRAST TV REMOTE FOCUS & UI HELPERS ====================
     private fun attachFocusZoom(view: View) {
         view.setOnFocusChangeListener { v, hasFocus ->
-            val scale = if (hasFocus) 1.025f else 1.0f
-            v.animate().scaleX(scale).scaleY(scale).setDuration(140).start()
+            val scale = if (hasFocus) 1.03f else 1.0f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
         }
     }
 
@@ -2279,12 +2354,27 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(cCardFocused)
-            setStroke(dp(2), cAccentCyan)
+            setStroke(dp(3), Color.WHITE)
         })
         addState(intArrayOf(), GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(cCard)
+            setStroke(dp(1), cBorder)
+        })
+    }
+
+    private fun focusableCheckboxBg(radiusDp: Int) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(cCardFocused)
+            setStroke(dp(3), Color.WHITE)
+        })
+        addState(intArrayOf(), GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(0x55131927)
             setStroke(dp(1), cBorder)
         })
     }
@@ -2296,7 +2386,7 @@ class MainActivity : AppCompatActivity() {
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(2), Color.WHITE)
+            setStroke(dp(3), Color.WHITE)
         })
         addState(intArrayOf(), GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,

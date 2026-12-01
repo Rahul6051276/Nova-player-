@@ -220,8 +220,18 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        playerView?.keepScreenOn = isPlaying
+                        if (isPlaying) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+
                     override fun onPlayerError(error: PlaybackException) {
                         playerSpinner?.visibility = View.GONE
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         toast("Stream error: ${error.errorCodeName}")
                     }
                 })
@@ -1711,6 +1721,7 @@ class MainActivity : AppCompatActivity() {
 
         val pv = PlayerView(this).apply {
             useController = true
+            keepScreenOn = true
             resizeMode = currentResizeMode
             player = this@MainActivity.player
         }
@@ -1892,6 +1903,8 @@ class MainActivity : AppCompatActivity() {
                         playerSpinner?.visibility = View.GONE
                         launchVlcPlayer(finalUrl, item.name)
                     } else {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        playerView?.keepScreenOn = true
                         player?.apply {
                             setMediaItem(MediaItem.fromUri(finalUrl))
                             prepare()
@@ -1902,6 +1915,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     playerSpinner?.visibility = View.GONE
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     toast("Playback failed: ${e.localizedMessage ?: "error"}")
                 }
             }
@@ -1920,6 +1934,8 @@ class MainActivity : AppCompatActivity() {
     private fun stopInlinePlayer() {
         if (isFullscreen) toggleFullscreen(false)
         player?.stop()
+        playerView?.keepScreenOn = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         currentPlayingItem = null
         playerContainer?.visibility = View.GONE
         topFullscreenBtn?.visibility = View.GONE
@@ -2021,7 +2037,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = borderedBg(cCard, cBorder, 16, 1)
         }
-        playerCard.addView(makePlayerChoiceRow("Media3 1.11.1 Cinema HDR (Tunneled)", "▶", !store.useVlcPlayer) {
+        playerCard.addView(makePlayerChoiceRow("Media3 Cinema HDR (Tunneled)", "▶", !store.useVlcPlayer) {
             store.useVlcPlayer = false
             renderScreen()
         })
@@ -2357,6 +2373,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         player?.release()
         player = null
         super.onDestroy()

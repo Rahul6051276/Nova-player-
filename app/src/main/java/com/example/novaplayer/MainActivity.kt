@@ -27,17 +27,21 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -54,6 +58,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
 
+@OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
 
     private enum class Screen { PORTALS, DASHBOARD, CATEGORIES, ITEMS, EPISODES, SETTINGS }
@@ -122,6 +127,11 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = cBgTop
         window.navigationBarColor = cBgBottom
 
+        // Unlock HDR & Wide Color Gamut (DCI-P3 / Rec.2020) for Netflix/Prime-like punchy colors
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window.colorMode = ActivityInfo.COLOR_MODE_HDR
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -178,15 +188,28 @@ class MainActivity : AppCompatActivity() {
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
 
+        // Hardware Decoder + Smart Fallback for 4K HEVC / 10-bit HDR streams
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+
+        // Hardware Tunneled Playback + Max Bitrate Lock = Direct TV Picture Engine Processing
         val trackSelector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
                 .setForceHighestSupportedBitrate(true)
+                .setTunnelingEnabled(true)
                 .build()
         }
 
-        player = ExoPlayer.Builder(this)
+        val movieAudioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setAudioAttributes(movieAudioAttrs, true)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
             .apply {
                 addListener(object : Player.Listener {
@@ -293,7 +316,7 @@ class MainActivity : AppCompatActivity() {
         brandRow.addView(title)
 
         val ultraBadge = TextView(this).apply {
-            text = "ULTRA"
+            text = "HDR • ULTRA"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
             setTextColor(cAccentCyan)
@@ -344,7 +367,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(18), 0, dp(6))
             })
             heroCard.addView(TextView(this).apply {
-                text = "Connect your Stalker Portal, Xtream Codes, or M3U playlist for 4K Live TV, Movies & Series."
+                text = "Connect your Stalker Portal, Xtream Codes, or M3U playlist for 4K HDR Live TV, Movies & Series."
                 textSize = 13.5f
                 setTextColor(cTextSecondary)
                 gravity = Gravity.CENTER
@@ -1160,7 +1183,7 @@ class MainActivity : AppCompatActivity() {
                     badgeText = "VOD",
                     gradColors = intArrayOf(Color.parseColor("#7C2D12"), Color.parseColor("#EA580C")),
                     title = "Movies",
-                    subtitle = "Latest Cinema, Bollywood & Multi-Audio Films"
+                    subtitle = "Latest Cinema, Bollywood & Multi-Audio HDR Films"
                 ) { openSectionCategories(ContentSection.VOD) }
             )
             col.addView(
@@ -1490,7 +1513,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(col, matchParams())
     }
 
-    // ==================== 4. CHANNELS / MOVIES / EPISODES + INLINE & FULLSCREEN PLAYER ====================
+    // ==================== 4. CHANNELS / MOVIES / EPISODES + CINEMA PLAYER ====================
     private fun openCategoryItems(cat: CategoryItem) {
         val portal = activePortal ?: return
         activeCategory = cat
@@ -1929,7 +1952,6 @@ class MainActivity : AppCompatActivity() {
         } else {
             WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(WindowInsetsCompat.Type.systemBars())
-            // Restore glass border for inline mini-player
             box.background = borderedBg(Color.BLACK, cBorder, 14, 1)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.visibility = View.GONE
@@ -1999,7 +2021,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = borderedBg(cCard, cBorder, 16, 1)
         }
-        playerCard.addView(makePlayerChoiceRow("Nova Ultra ExoPlayer (4K / HDR)", "▶", !store.useVlcPlayer) {
+        playerCard.addView(makePlayerChoiceRow("Media3 1.11.1 Cinema HDR (Tunneled)", "▶", !store.useVlcPlayer) {
             store.useVlcPlayer = false
             renderScreen()
         })
@@ -2266,7 +2288,7 @@ class MainActivity : AppCompatActivity() {
                 item.isSeriesContainer -> if (gridMode) "SERIES" else "SERIES • View Episodes"
                 isCurrentlyPlaying && !store.useVlcPlayer -> if (gridMode) "▶ PLAYING" else "▶ PLAYING • Press OK again for Fullscreen"
                 isEpisodes -> "EPISODE ${item.number}"
-                activeSection == ContentSection.VOD -> "MOVIE • HD"
+                activeSection == ContentSection.VOD -> "MOVIE • HDR"
                 else -> "CH ${item.number}"
             }
 

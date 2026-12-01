@@ -37,8 +37,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
-    // Latest AndroidX Media3 (1.11.1) Cinema & Live TV Engine
-    val media3Version = "1.11.1"
+    // Latest Media3 compatible with compileSdk 35 (Cinema HDR & Tunneled Playback)
+    val media3Version = "1.9.4"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")

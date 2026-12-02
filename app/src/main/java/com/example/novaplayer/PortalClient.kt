@@ -7,9 +7,26 @@ import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+data class ItemSortMeta(
+    val addedTimestamp: Long = 0L,
+    val popularityScore: Double = 0.0,
+    val releaseYear: Int = 0
+)
 
 class PortalClient {
+    companion object {
+        val sortMetaMap = ConcurrentHashMap<String, ItemSortMeta>()
+
+        fun extractYearFromText(text: String): Int {
+            val match = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(text)
+            return match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        }
+    }
+
     private var stalkerToken: String = ""
     private var resolvedPortalEndpoint: String = ""
     private var sessionCookie: String = ""
@@ -59,7 +76,7 @@ class PortalClient {
                 }
                 val exp = user.optString("exp_date", "").toLongOrNull()
                 if (exp != null && exp > 0) {
-                    val date = java.text.SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date(exp * 1000L))
+                    val date = SimpleDateFormat("MMM d, yyyy", Locale.US).format(java.util.Date(exp * 1000L))
                     "Subscription active until $date"
                 } else {
                     "Connected • Xtream Codes"
@@ -146,6 +163,8 @@ class PortalClient {
                     val ext = ep.optString("container_extension", "mp4").ifBlank { "mp4" }
                     val title = "S${seasonKey}E${ep.optString("episode_num", "${i + 1}")} • ${ep.optString("title", "Episode")}"
                     val stream = "$base/series/${enc(portal.username)}/${enc(portal.password)}/$epId.$ext"
+                    val addedTs = ep.optString("added").toLongOrNull() ?: epId.toLongOrNull() ?: 0L
+                    sortMetaMap["${ContentSection.SERIES}_$epId"] = ItemSortMeta(addedTimestamp = addedTs)
                     out.add(MediaContent(epId, idx++, title, stream, "", seriesItem.logo, seriesItem.categoryId, ContentSection.SERIES))
                 }
             }
@@ -165,7 +184,7 @@ class PortalClient {
                             MediaContent(
                                 id = "${seriesItem.id}_$epNum",
                                 number = epNum,
-                                name = "${seriesItem.name} - Episode $epNum",
+                                name = "${seriesItem.name} - Episode$epNum",
                                 streamUrl = "",
                                 cmd = o.optString("cmd"),
                                 logo = seriesItem.logo,
@@ -235,7 +254,7 @@ class PortalClient {
             ContentSection.SERIES -> "series"
         }
         val catParam = if (categoryId == "ALL") "*" else enc(categoryId)
-        for (page in 1..3) {
+        for (page in 1..4) {
             val query = if (section == ContentSection.LIVE) {
                 "type=itv&action=get_ordered_list&genre=$catParam&p=$page"
             } else {
@@ -247,15 +266,38 @@ class PortalClient {
             if (data.length() == 0) break
             for (i in 0 until data.length()) {
                 val o = data.getJSONObject(i)
+                val itemId = o.optString("id", "${page}_$i")
+                val itemName = o.optString("name", "Item ${out.size + 1}")
                 val logoRaw = o.optString("screenshot_uri")
                     .ifBlank { o.optString("logo") }
                     .ifBlank { o.optString("poster") }
                 val logoUrl = resolveImageUrl(portal.url, logoRaw)
+
+                val addedStr = o.optString("added").ifBlank { o.optString("last_modified") }
+                val addedTs = parseDateToMillis(addedStr).takeIf { it > 0L }
+                    ?: itemId.filter { it.isDigit() }.toLongOrNull()
+                    ?: 0L
+
+                val ratingImdb = o.optString("rating_imdb").toDoubleOrNull() ?: 0.0
+                val ratingKino = o.optString("rating_kinopoisk").toDoubleOrNull() ?: 0.0
+                val viewsCount = o.optString("count").toDoubleOrNull() ?: 0.0
+                val favBonus = if (o.optInt("fav", 0) == 1) 5.0 else 0.0
+                val popScore = maxOf(ratingImdb, ratingKino) * 10.0 + viewsCount + favBonus
+
+                val yearVal = o.optString("year").filter { it.isDigit() }.take(4).toIntOrNull()
+                    ?: extractYearFromText(itemName)
+
+                sortMetaMap["${section}_$itemId"] = ItemSortMeta(
+                    addedTimestamp = addedTs,
+                    popularityScore = popScore,
+                    releaseYear = yearVal
+                )
+
                 out.add(
                     MediaContent(
-                        id = o.optString("id", "${page}_$i"),
+                        id = itemId,
                         number = o.optInt("number", out.size + 1),
-                        name = o.optString("name", "Item ${out.size + 1}"),
+                        name = itemName,
                         streamUrl = "",
                         cmd = o.optString("cmd", ""),
                         logo = logoUrl,
@@ -269,6 +311,23 @@ class PortalClient {
             if (out.size >= total) break
         }
         return out
+    }
+
+    private fun parseDateToMillis(raw: String): Long {
+        val clean = raw.trim()
+        if (clean.isBlank() || clean == "null" || clean == "0000-00-00 00:00:00") return 0L
+        clean.toLongOrNull()?.let { num ->
+            return if (num < 10_000_000_000L) num * 1000L else num
+        }
+        val formats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd-MM-yyyy")
+        for (fmt in formats) {
+            try {
+                val parsed = SimpleDateFormat(fmt, Locale.US).parse(clean)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+            }
+        }
+        return 0L
     }
 
     private fun resolveImageUrl(portalUrl: String, rawImg: String): String {
@@ -303,18 +362,44 @@ class PortalClient {
             when (section) {
                 ContentSection.LIVE -> {
                     val id = o.optString("stream_id")
+                    val name = o.optString("name")
                     val url = "$base/live/${enc(portal.username)}/${enc(portal.password)}/$id.ts"
-                    out.add(MediaContent(id, o.optInt("num", i + 1), o.optString("name"), url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.LIVE))
+                    val addedTs = parseDateToMillis(o.optString("added")).takeIf { it > 0L } ?: (id.toLongOrNull() ?: 0L)
+                    sortMetaMap["${ContentSection.LIVE}_$id"] = ItemSortMeta(addedTimestamp = addedTs)
+                    out.add(MediaContent(id, o.optInt("num", i + 1), name, url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.LIVE))
                 }
                 ContentSection.VOD -> {
                     val id = o.optString("stream_id")
+                    val name = o.optString("name")
                     val ext = o.optString("container_extension", "mp4").ifBlank { "mp4" }
                     val url = "$base/movie/${enc(portal.username)}/${enc(portal.password)}/$id.$ext"
-                    out.add(MediaContent(id, i + 1, o.optString("name"), url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.VOD))
+                    val addedTs = parseDateToMillis(o.optString("added")).takeIf { it > 0L } ?: (id.toLongOrNull() ?: 0L)
+                    val rating = o.optString("rating").toDoubleOrNull()
+                        ?: o.optString("rating_5based").toDoubleOrNull()?.times(2.0)
+                        ?: 0.0
+                    val yearVal = extractYearFromText(name)
+                    sortMetaMap["${ContentSection.VOD}_$id"] = ItemSortMeta(
+                        addedTimestamp = addedTs,
+                        popularityScore = rating * 10.0,
+                        releaseYear = yearVal
+                    )
+                    out.add(MediaContent(id, i + 1, name, url, "", resolveImageUrl(base, o.optString("stream_icon")), categoryId, ContentSection.VOD))
                 }
                 ContentSection.SERIES -> {
                     val id = o.optString("series_id")
-                    out.add(MediaContent(id, i + 1, o.optString("name"), "", "", resolveImageUrl(base, o.optString("cover")), categoryId, ContentSection.SERIES, isSeriesContainer = true))
+                    val name = o.optString("name")
+                    val addedTs = parseDateToMillis(o.optString("last_modified")).takeIf { it > 0L } ?: (id.toLongOrNull() ?: 0L)
+                    val rating = o.optString("rating").toDoubleOrNull()
+                        ?: o.optString("rating_5based").toDoubleOrNull()?.times(2.0)
+                        ?: 0.0
+                    val yearVal = o.optString("releaseDate").filter { it.isDigit() }.take(4).toIntOrNull()
+                        ?: extractYearFromText(name)
+                    sortMetaMap["${ContentSection.SERIES}_$id"] = ItemSortMeta(
+                        addedTimestamp = addedTs,
+                        popularityScore = rating * 10.0,
+                        releaseYear = yearVal
+                    )
+                    out.add(MediaContent(id, i + 1, name, "", "", resolveImageUrl(base, o.optString("cover")), categoryId, ContentSection.SERIES, isSeriesContainer = true))
                 }
             }
         }
@@ -329,7 +414,6 @@ class PortalClient {
             list.add(clean)
         }
 
-        // Strip trailing /c or /portal.php to get the parent portal root
         val parentBase = clean
             .replace(Regex("/c$", RegexOption.IGNORE_CASE), "")
             .replace(Regex("/portal\\.php$", RegexOption.IGNORE_CASE), "")
@@ -344,7 +428,6 @@ class PortalClient {
             parentBase
         }
 
-        // Most common Stalker / Ministra API endpoints in priority order
         list.add("$parentBase/server/load.php")
         list.add("$parentBase/portal.php")
         list.add("$parentBase/stalker_portal/server/load.php")
@@ -378,7 +461,6 @@ class PortalClient {
                 if (tok.isNotBlank()) {
                     resolvedPortalEndpoint = ep
                     stalkerToken = tok
-                    // Complete second-step STB auth handshake
                     rawRequest(
                         "${ep}${sep}type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&num_banks=2&sn=$sn&stb_type=MAG250&image_version=218&video_out=hdmi&device_id=${enc(portal.deviceId1)}&device_id2=${enc(portal.deviceId2)}&auth_second_step=1$devParams&JsHttpRequest=1-xml",
                         portal.mac,

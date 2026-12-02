@@ -62,12 +62,15 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     private enum class Screen { PORTALS, DASHBOARD, CATEGORIES, ITEMS, EPISODES, SETTINGS }
-    private enum class SortMode(val label: String) {
-        DEFAULT("Default Order"),
-        NAME_ASC("Name (A → Z)"),
-        NAME_DESC("Name (Z → A)"),
-        NUM_ASC("Number (1 → 9)"),
-        NUM_DESC("Number (9 → 1)")
+    private enum class SortMode(val label: String, val badge: String) {
+        DEFAULT("Default Order", "LIST"),
+        NEWLY_ADDED("Newly Added (Upload Date)", "NEW"),
+        LATEST_RELEASE("Latest Release (Newest Year)", "2026"),
+        POPULAR("Popular (Top Rated & Trending)", "HOT"),
+        NAME_ASC("Name (A → Z)", "A-Z"),
+        NAME_DESC("Name (Z → A)", "Z-A"),
+        NUM_ASC("Number (1 → 9)", "1-9"),
+        NUM_DESC("Number (9 → 1)", "9-1")
     }
 
     private lateinit var store: AppStore
@@ -127,7 +130,6 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = cBgTop
         window.navigationBarColor = cBgBottom
 
-        // Unlock HDR & Wide Color Gamut (DCI-P3 / Rec.2020) for Netflix/Prime-like punchy colors
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             window.colorMode = ActivityInfo.COLOR_MODE_HDR
         }
@@ -188,11 +190,9 @@ class MainActivity : AppCompatActivity() {
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
 
-        // Hardware Decoder + Smart Fallback for 4K HEVC / 10-bit HDR streams
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
 
-        // Hardware Tunneled Playback + Max Bitrate Lock = Direct TV Picture Engine Processing
         val trackSelector = DefaultTrackSelector(this).apply {
             parameters = buildUponParameters()
                 .setForceHighestSupportedBitrate(true)
@@ -1581,12 +1581,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getMeta(item: MediaContent): ItemSortMeta {
+        return PortalClient.sortMetaMap["${item.section}_${item.id}"] ?: ItemSortMeta(
+            addedTimestamp = item.id.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+            releaseYear = PortalClient.extractYearFromText(item.name)
+        )
+    }
+
     private fun applyFilterAndSort() {
         val filtered = if (searchQuery.isBlank()) rawItemsCache else {
             rawItemsCache.filter { it.name.contains(searchQuery, true) }
         }
         displayedItems = when (sortMode) {
             SortMode.DEFAULT -> filtered
+            SortMode.NEWLY_ADDED -> filtered.sortedWith(
+                compareByDescending<MediaContent> { getMeta(it).addedTimestamp }
+                    .thenByDescending { it.id.filter { ch -> ch.isDigit() }.toLongOrNull() ?: 0L }
+            )
+            SortMode.LATEST_RELEASE -> filtered.sortedWith(
+                compareByDescending<MediaContent> {
+                    val y = getMeta(it).releaseYear
+                    if (y > 0) y else PortalClient.extractYearFromText(it.name)
+                }.thenByDescending { getMeta(it).addedTimestamp }
+            )
+            SortMode.POPULAR -> filtered.sortedWith(
+                compareByDescending<MediaContent> { getMeta(it).popularityScore }
+                    .thenByDescending { getMeta(it).addedTimestamp }
+            )
             SortMode.NAME_ASC -> filtered.sortedBy { it.name.lowercase(Locale.US) }
             SortMode.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase(Locale.US) }
             SortMode.NUM_ASC -> filtered.sortedBy { it.number }
@@ -1948,7 +1969,6 @@ class MainActivity : AppCompatActivity() {
 
         if (enable) {
             (box.parent as? ViewGroup)?.removeView(box)
-            // Pure black background with no border so TV edges have zero bluish line
             box.setBackgroundColor(Color.BLACK)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
@@ -1996,17 +2016,65 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSortDialog() {
-        val modes = SortMode.values()
-        val labels = modes.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("Sort By")
-            .setSingleChoiceItems(labels, modes.indexOf(sortMode)) { dialog, which ->
-                sortMode = modes[which]
-                applyFilterAndSort()
-                renderScreen()
-                dialog.dismiss()
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var sortDialog: Dialog? = null
+        var focusedTarget: View? = null
+
+        SortMode.values().forEach { mode ->
+            val isSelected = mode == sortMode
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                background = if (isSelected) {
+                    focusableGradientBg(intArrayOf(cAccent, cAccentCyan), 12)
+                } else {
+                    focusableGlassCardBg(12)
+                }
+                setPadding(dp(12), dp(11), dp(14), dp(11))
+                setOnClickListener {
+                    sortMode = mode
+                    applyFilterAndSort()
+                    sortDialog?.dismiss()
+                    renderScreen()
+                }
             }
-            .show()
+            attachFocusZoom(row)
+
+            val badge = TextView(this).apply {
+                text = mode.badge
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = roundedBg(if (isSelected) 0x33000000 else cCardElevated, 8)
+            }
+            row.addView(badge, LinearLayout.LayoutParams(dp(42), dp(28)))
+
+            row.addView(TextView(this).apply {
+                text = mode.label
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (isSelected) Color.WHITE else cTextPrimary)
+                setPadding(dp(12), 0, dp(8), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            row.addView(TextView(this).apply {
+                text = if (isSelected) "●" else "○"
+                textSize = 16f
+                setTextColor(if (isSelected) Color.WHITE else cTextSecondary)
+            })
+
+            if (isSelected) focusedTarget = row
+            listCol.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+
+        val scroll = ScrollView(this).apply { addView(listCol) }
+        sortDialog = createGlassDialog("Sort By", "Choose upload date, latest release, popular or name order", scroll)
+        sortDialog.show()
+        focusedTarget?.post { focusedTarget?.requestFocus() }
     }
 
     // ==================== 5. PREMIUM SETTINGS SCREEN ====================
@@ -2297,14 +2365,17 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = displayedItems[position]
+            val meta = getMeta(item)
             val isCurrentlyPlaying = currentPlayingItem?.id == item.id && currentPlayingItem?.section == item.section
             holder.name.text = item.name
             holder.fallbackText.text = item.name.take(2).uppercase(Locale.US)
+
+            val yearSuffix = if (meta.releaseYear > 0) " • ${meta.releaseYear}" else ""
             holder.sub.text = when {
-                item.isSeriesContainer -> if (gridMode) "SERIES" else "SERIES • View Episodes"
+                item.isSeriesContainer -> if (gridMode) "SERIES$yearSuffix" else "SERIES$yearSuffix • View Episodes"
                 isCurrentlyPlaying && !store.useVlcPlayer -> if (gridMode) "▶ PLAYING" else "▶ PLAYING • Press OK again for Fullscreen"
                 isEpisodes -> "EPISODE ${item.number}"
-                activeSection == ContentSection.VOD -> "MOVIE • HDR"
+                activeSection == ContentSection.VOD -> "HDR$yearSuffix"
                 else -> "CH ${item.number}"
             }
 

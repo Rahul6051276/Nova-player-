@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var currentPlayingItem: MediaContent? = null
     private var isFullscreen = false
     private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    private var streamRecoveryAttempts = 0
 
     // Root views
     private lateinit var rootFrame: FrameLayout
@@ -185,10 +186,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun initPlayer() {
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("IPTVSmartersPro")
+            .setUserAgent("Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(20000)
+            .setReadTimeoutMs(25000)
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
@@ -215,6 +216,9 @@ class MainActivity : AppCompatActivity() {
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         playerSpinner?.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        if (state == Player.STATE_READY) {
+                            streamRecoveryAttempts = 0
+                        }
                         if (state == Player.STATE_ENDED && store.autoNextEpisode && currentScreen == Screen.EPISODES) {
                             playNextEpisode()
                         }
@@ -230,12 +234,61 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        val portal = activePortal
+                        val item = currentPlayingItem
+                        val resumePos = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+
+                        // Auto-refresh expired Stalker/IPTV stream links & resume from exact timestamp
+                        val isRecoverableIo = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+
+                        if (isRecoverableIo && portal != null && item != null && streamRecoveryAttempts < 2) {
+                            streamRecoveryAttempts++
+                            playerSpinner?.visibility = View.VISIBLE
+                            toast("Refreshing stream link...")
+                            recoverStreamPlayback(portal, item, resumePos)
+                            return
+                        }
+
                         playerSpinner?.visibility = View.GONE
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         toast("Stream error: ${error.errorCodeName}")
                     }
                 })
             }
+    }
+
+    private fun recoverStreamPlayback(portal: PortalProfile, item: MediaContent, resumePosMs: Long) {
+        thread {
+            try {
+                val freshUrl = client.resolvePlayableUrl(portal, item)
+                runOnUiThread {
+                    if (freshUrl.isBlank()) {
+                        playerSpinner?.visibility = View.GONE
+                        toast("Stream link expired")
+                        return@runOnUiThread
+                    }
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    playerView?.keepScreenOn = true
+                    player?.apply {
+                        setMediaItem(MediaItem.fromUri(freshUrl))
+                        if (resumePosMs > 2000L && item.section != ContentSection.LIVE) {
+                            seekTo(resumePosMs)
+                        }
+                        prepare()
+                        playWhenReady = true
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    playerSpinner?.visibility = View.GONE
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    toast("Could not refresh stream link")
+                }
+            }
+        }
     }
 
     private fun setupBackNavigation() {
@@ -1905,6 +1958,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun playMediaItem(portal: PortalProfile, item: MediaContent) {
         currentPlayingItem = item
+        streamRecoveryAttempts = 0
         store.addContinueWatching(portal.id, item)
 
         playerContainer?.visibility = View.VISIBLE

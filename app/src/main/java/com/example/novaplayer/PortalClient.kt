@@ -6,24 +6,30 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 
 class PortalClient {
     private var stalkerToken: String = ""
     private var resolvedPortalEndpoint: String = ""
+    private var sessionCookie: String = ""
+    private var refererUrl: String = ""
 
     fun verifyAndConnect(portal: PortalProfile): String {
         stalkerToken = ""
         resolvedPortalEndpoint = ""
+        sessionCookie = ""
+        refererUrl = ""
+
         return when (portal.type) {
             PortalType.STALKER -> {
                 ensureStalkerToken(portal, forceRefresh = true)
                 val devParams = buildDeviceIdParams(portal)
                 val profileJson = stalkerGet(
                     portal,
-                    "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&stb_type=MAG250$devParams"
+                    "type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&num_banks=2&sn=${generateSerial(portal.mac)}&stb_type=MAG250&image_version=218&video_out=hdmi&device_id=${enc(portal.deviceId1)}&device_id2=${enc(portal.deviceId2)}&auth_second_step=1$devParams"
                 )
-                val root = JSONObject(profileJson)
+                val root = parseJsonObjectSafe(profileJson)
                 val js = root.optJSONObject("js")
                     ?: throw Exception("Portal rejected MAC or Device ID")
                 val msg = js.optString("msg", "")
@@ -32,6 +38,7 @@ class PortalClient {
                 }
                 val expire = js.optString("expire_billing_date", "")
                     .ifBlank { js.optString("tariff_expired_date", "") }
+                    .ifBlank { js.optString("end_date", "") }
                 if (expire.isNotBlank() && expire != "null" && expire != "0000-00-00 00:00:00") {
                     "Subscription active until $expire"
                 } else {
@@ -41,7 +48,7 @@ class PortalClient {
             PortalType.XTREAM -> {
                 val base = normalizeBaseUrl(portal.url)
                 val raw = httpGet("$base/player_api.php?username=${enc(portal.username)}&password=${enc(portal.password)}")
-                val user = JSONObject(raw).optJSONObject("user_info")
+                val user = parseJsonObjectSafe(raw).optJSONObject("user_info")
                     ?: throw Exception("Invalid Xtream server response")
                 if (user.optInt("auth", 0) != 1) {
                     throw Exception("Invalid username or password")
@@ -77,7 +84,7 @@ class PortalClient {
                     ContentSection.SERIES -> "type=series&action=get_categories"
                 }
                 val raw = stalkerGet(portal, query)
-                val arr = JSONObject(raw).optJSONArray("js") ?: JSONArray()
+                val arr = parseJsonObjectSafe(raw).optJSONArray("js") ?: JSONArray()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val id = o.optString("id")
@@ -95,7 +102,7 @@ class PortalClient {
                     ContentSection.SERIES -> "get_series_categories"
                 }
                 val raw = httpGet("$base/player_api.php?username=${enc(portal.username)}&password=${enc(portal.password)}&action=$action")
-                val arr = JSONArray(raw)
+                val arr = JSONArray(raw.trim())
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     list.add(CategoryItem(o.optString("category_id"), o.optString("category_name").uppercase(Locale.US), section))
@@ -126,7 +133,7 @@ class PortalClient {
         if (portal.type == PortalType.XTREAM) {
             val base = normalizeBaseUrl(portal.url)
             val raw = httpGet("$base/player_api.php?username=${enc(portal.username)}&password=${enc(portal.password)}&action=get_series_info&series_id=${seriesItem.id}")
-            val episodesObj = JSONObject(raw).optJSONObject("episodes") ?: return emptyList()
+            val episodesObj = parseJsonObjectSafe(raw).optJSONObject("episodes") ?: return emptyList()
             val out = mutableListOf<MediaContent>()
             val keys = episodesObj.keys()
             var idx = 1
@@ -146,7 +153,7 @@ class PortalClient {
         } else if (portal.type == PortalType.STALKER) {
             ensureStalkerToken(portal, forceRefresh = false)
             val raw = stalkerGet(portal, "type=series&action=get_ordered_list&movie_id=${enc(seriesItem.id)}&p=1")
-            val data = JSONObject(raw).optJSONObject("js")?.optJSONArray("data") ?: JSONArray()
+            val data = parseJsonObjectSafe(raw).optJSONObject("js")?.optJSONArray("data") ?: JSONArray()
             val out = mutableListOf<MediaContent>()
             for (i in 0 until data.length()) {
                 val o = data.getJSONObject(i)
@@ -158,7 +165,7 @@ class PortalClient {
                             MediaContent(
                                 id = "${seriesItem.id}_$epNum",
                                 number = epNum,
-                                name = "${seriesItem.name} - Episode$epNum",
+                                name = "${seriesItem.name} - Episode $epNum",
                                 streamUrl = "",
                                 cmd = o.optString("cmd"),
                                 logo = seriesItem.logo,
@@ -200,12 +207,23 @@ class PortalClient {
             }
             val seriesParam = if (item.section == ContentSection.SERIES) "&series=${item.number}" else ""
             val raw = stalkerGet(portal, "type=$typeParam&action=create_link&cmd=${enc(item.cmd)}$seriesParam")
-            val cmdOut = JSONObject(raw).optJSONObject("js")?.optString("cmd", "") ?: ""
-            val clean = cmdOut.substringAfter(" ").trim().ifBlank { cmdOut.trim() }
-            if (clean.startsWith("http", true)) return clean
-            if (item.cmd.startsWith("http", true)) return item.cmd
+            val cmdOut = parseJsonObjectSafe(raw).optJSONObject("js")?.optString("cmd", "") ?: ""
+            val cleanedUrl = extractStreamUrl(cmdOut)
+            if (cleanedUrl.isNotBlank()) return cleanedUrl
+
+            val fallbackUrl = extractStreamUrl(item.cmd)
+            if (fallbackUrl.isNotBlank()) return fallbackUrl
         }
         return item.streamUrl
+    }
+
+    private fun extractStreamUrl(rawCmd: String): String {
+        val trimmed = rawCmd.trim()
+        if (trimmed.isBlank()) return ""
+        val httpIdx = trimmed.indexOf("http://", ignoreCase = true)
+        val httpsIdx = trimmed.indexOf("https://", ignoreCase = true)
+        val start = listOf(httpIdx, httpsIdx).filter { it >= 0 }.minOrNull() ?: return ""
+        return trimmed.substring(start).substringBefore(" ").trim()
     }
 
     private fun fetchStalkerItems(portal: PortalProfile, section: ContentSection, categoryId: String): List<MediaContent> {
@@ -224,7 +242,7 @@ class PortalClient {
                 "type=$typeParam&action=get_ordered_list&category=$catParam&p=$page"
             }
             val raw = stalkerGet(portal, query)
-            val js = JSONObject(raw).optJSONObject("js") ?: break
+            val js = parseJsonObjectSafe(raw).optJSONObject("js") ?: break
             val data = js.optJSONArray("data") ?: break
             if (data.length() == 0) break
             for (i in 0 until data.length()) {
@@ -263,11 +281,7 @@ class PortalClient {
             val uri = URI(base)
             val portPart = if (uri.port != -1) ":${uri.port}" else ""
             val rootHost = "${uri.scheme ?: "http"}://${uri.host}$portPart"
-            if (clean.startsWith("/")) {
-                "$rootHost$clean"
-            } else {
-                "$rootHost/$clean"
-            }
+            if (clean.startsWith("/")) "$rootHost$clean" else "$rootHost/$clean"
         } catch (_: Exception) {
             clean
         }
@@ -282,7 +296,7 @@ class PortalClient {
         }
         val catFilter = if (categoryId == "ALL") "" else "&category_id=${enc(categoryId)}"
         val raw = httpGet("$base/player_api.php?username=${enc(portal.username)}&password=${enc(portal.password)}&action=$action$catFilter")
-        val arr = JSONArray(raw)
+        val arr = JSONArray(raw.trim())
         val out = mutableListOf<MediaContent>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -307,31 +321,66 @@ class PortalClient {
         return out
     }
 
+    private fun buildStalkerEndpointCandidates(rawUrl: String): List<String> {
+        val clean = normalizeBaseUrl(rawUrl)
+        val list = LinkedHashSet<String>()
+
+        if (clean.endsWith(".php", true)) {
+            list.add(clean)
+        }
+
+        // Strip trailing /c or /portal.php to get the parent portal root
+        val parentBase = clean
+            .replace(Regex("/c$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("/portal\\.php$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("/server/load\\.php$", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+
+        val rootHost = try {
+            val uri = URI(parentBase)
+            val portPart = if (uri.port != -1) ":${uri.port}" else ""
+            "${uri.scheme ?: "http"}://${uri.host}$portPart"
+        } catch (_: Exception) {
+            parentBase
+        }
+
+        // Most common Stalker / Ministra API endpoints in priority order
+        list.add("$parentBase/server/load.php")
+        list.add("$parentBase/portal.php")
+        list.add("$parentBase/stalker_portal/server/load.php")
+        list.add("$parentBase/c/server/load.php")
+        list.add("$parentBase/c/portal.php")
+        list.add("$rootHost/stalker_portal/server/load.php")
+        list.add("$rootHost/server/load.php")
+        list.add("$rootHost/portal.php")
+        list.add("$rootHost/c/portal.php")
+
+        return list.toList()
+    }
+
     private fun ensureStalkerToken(portal: PortalProfile, forceRefresh: Boolean) {
         if (!forceRefresh && stalkerToken.isNotBlank() && resolvedPortalEndpoint.isNotBlank()) return
-        val base = normalizeBaseUrl(portal.url)
+
+        val cleanInput = normalizeBaseUrl(portal.url)
+        refererUrl = if (cleanInput.endsWith("/c", true)) "$cleanInput/" else "$cleanInput/c/"
+
         val devParams = buildDeviceIdParams(portal)
-        val candidates = if (base.endsWith(".php", true)) {
-            listOf(base)
-        } else {
-            listOf(
-                "$base/server/load.php",
-                "$base/portal.php",
-                "$base/c/server/load.php",
-                "$base/c/portal.php",
-                "$base/stalker_portal/server/load.php"
-            )
-        }
+        val sn = generateSerial(portal.mac)
+        val candidates = buildStalkerEndpointCandidates(portal.url)
         var lastErr = "Portal unreachable or invalid URL"
+
         for (ep in candidates) {
             try {
-                val res = rawRequest("$ep?type=stb&action=handshake&token=$devParams&JsHttpRequest=1-xml", portal.mac, "")
-                val tok = JSONObject(res).optJSONObject("js")?.optString("token", "") ?: ""
+                val sep = if (ep.contains("?")) "&" else "?"
+                val handshakeUrl = "${ep}${sep}type=stb&action=handshake&token=&prehash=&JsHttpRequest=1-xml"
+                val res = rawRequest(handshakeUrl, portal.mac, "")
+                val tok = parseJsonObjectSafe(res).optJSONObject("js")?.optString("token", "") ?: ""
                 if (tok.isNotBlank()) {
                     resolvedPortalEndpoint = ep
                     stalkerToken = tok
+                    // Complete second-step STB auth handshake
                     rawRequest(
-                        "$ep?type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&stb_type=MAG250$devParams&JsHttpRequest=1-xml",
+                        "${ep}${sep}type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250&num_banks=2&sn=$sn&stb_type=MAG250&image_version=218&video_out=hdmi&device_id=${enc(portal.deviceId1)}&device_id2=${enc(portal.deviceId2)}&auth_second_step=1$devParams&JsHttpRequest=1-xml",
                         portal.mac,
                         tok
                     )
@@ -342,6 +391,16 @@ class PortalClient {
             }
         }
         throw Exception("Stalker handshake failed: $lastErr")
+    }
+
+    private fun generateSerial(mac: String): String {
+        return try {
+            val md = MessageDigest.getInstance("MD5")
+            val digest = md.digest(mac.trim().uppercase(Locale.US).toByteArray())
+            digest.joinToString("") { "%02X".format(it) }.take(13)
+        } catch (_: Exception) {
+            "0000000000000"
+        }
     }
 
     private fun buildDeviceIdParams(portal: PortalProfile): String {
@@ -364,10 +423,34 @@ class PortalClient {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3")
             setRequestProperty("X-User-Agent", "Model: MAG250; Link: WiFi")
-            if (mac.isNotBlank()) setRequestProperty("Cookie", "mac=${mac.trim().lowercase(Locale.US)}; stb_lang=en; timezone=Asia/Kolkata")
-            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            if (refererUrl.isNotBlank()) setRequestProperty("Referer", refererUrl)
+
+            val cookieParts = mutableListOf<String>()
+            if (mac.isNotBlank()) {
+                cookieParts.add("mac=${mac.trim().lowercase(Locale.US)}")
+                cookieParts.add("stb_lang=en")
+                cookieParts.add("timezone=Asia/Kolkata")
+            }
+            if (sessionCookie.isNotBlank()) {
+                cookieParts.add(sessionCookie)
+            }
+            if (cookieParts.isNotEmpty()) {
+                setRequestProperty("Cookie", cookieParts.joinToString("; "))
+            }
+            if (token.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer $token")
+            }
         }
+
         val code = conn.responseCode
+        val setCookies = conn.headerFields["Set-Cookie"]
+        if (!setCookies.isNullOrEmpty()) {
+            val phpSess = setCookies.firstOrNull { it.contains("PHPSESSID", true) }
+            if (phpSess != null) {
+                sessionCookie = phpSess.substringBefore(";").trim()
+            }
+        }
+
         if (code !in 200..299) {
             conn.disconnect()
             throw Exception("HTTP $code")
@@ -388,6 +471,13 @@ class PortalClient {
             throw Exception("HTTP $code")
         }
         return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
+    }
+
+    private fun parseJsonObjectSafe(raw: String): JSONObject {
+        val cleaned = raw.trim().removePrefix("\uFEFF")
+        val idx = cleaned.indexOf('{')
+        val jsonStr = if (idx >= 0) cleaned.substring(idx) else cleaned
+        return JSONObject(jsonStr)
     }
 
     private fun parseM3u(text: String): List<MediaContent> {

@@ -184,7 +184,7 @@ class PortalClient {
                             MediaContent(
                                 id = "${seriesItem.id}_$epNum",
                                 number = epNum,
-                                name = "${seriesItem.name} - Episode$epNum",
+                                name = "${seriesItem.name} - Episode $epNum",
                                 streamUrl = "",
                                 cmd = o.optString("cmd"),
                                 logo = seriesItem.logo,
@@ -449,11 +449,17 @@ class PortalClient {
 
         val devParams = buildDeviceIdParams(portal)
         val sn = generateSerial(portal.mac)
-        val candidates = buildStalkerEndpointCandidates(portal.url)
+        val candidates = if (!forceRefresh && resolvedPortalEndpoint.isNotBlank()) {
+            listOf(resolvedPortalEndpoint) + buildStalkerEndpointCandidates(portal.url)
+        } else {
+            buildStalkerEndpointCandidates(portal.url)
+        }.distinct()
+
         var lastErr = "Portal unreachable or invalid URL"
 
         for (ep in candidates) {
             try {
+                sessionCookie = ""
                 val sep = if (ep.contains("?")) "&" else "?"
                 val handshakeUrl = "${ep}${sep}type=stb&action=handshake&token=&prehash=&JsHttpRequest=1-xml"
                 val res = rawRequest(handshakeUrl, portal.mac, "")
@@ -495,7 +501,29 @@ class PortalClient {
     private fun stalkerGet(portal: PortalProfile, query: String): String {
         val ep = resolvedPortalEndpoint.ifBlank { "${normalizeBaseUrl(portal.url)}/server/load.php" }
         val sep = if (ep.contains("?")) "&" else "?"
-        return rawRequest("$ep$sep$query&JsHttpRequest=1-xml", portal.mac, stalkerToken)
+        val firstRes = rawRequest("$ep$sep$query&JsHttpRequest=1-xml", portal.mac, stalkerToken)
+
+        // If Stalker server expired token and returned plain-text "Authorization failed", refresh token & retry automatically
+        if (isAuthErrorResponse(firstRes)) {
+            ensureStalkerToken(portal, forceRefresh = true)
+            val refreshedEp = resolvedPortalEndpoint.ifBlank { ep }
+            val refreshedSep = if (refreshedEp.contains("?")) "&" else "?"
+            val retryRes = rawRequest("$refreshedEp$refreshedSep$query&JsHttpRequest=1-xml", portal.mac, stalkerToken)
+            if (isAuthErrorResponse(retryRes)) {
+                throw Exception("Portal session expired or MAC blocked by server")
+            }
+            return retryRes
+        }
+        return firstRes
+    }
+
+    private fun isAuthErrorResponse(raw: String): Boolean {
+        val t = raw.trim().removePrefix("\uFEFF")
+        return !t.startsWith("{") && (
+            t.contains("Authorization failed", ignoreCase = true) ||
+            t.contains("Access denied", ignoreCase = true) ||
+            t.contains("Unauthorized", ignoreCase = true)
+        )
     }
 
     private fun rawRequest(fullUrl: String, mac: String, token: String): String {
@@ -558,8 +586,11 @@ class PortalClient {
     private fun parseJsonObjectSafe(raw: String): JSONObject {
         val cleaned = raw.trim().removePrefix("\uFEFF")
         val idx = cleaned.indexOf('{')
-        val jsonStr = if (idx >= 0) cleaned.substring(idx) else cleaned
-        return JSONObject(jsonStr)
+        if (idx < 0) {
+            val snippet = cleaned.take(80).ifBlank { "Empty response" }
+            throw Exception("Server returned non-JSON: $snippet")
+        }
+        return JSONObject(cleaned.substring(idx))
     }
 
     private fun parseM3u(text: String): List<MediaContent> {

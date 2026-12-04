@@ -24,7 +24,6 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Rational
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -108,9 +107,9 @@ class MainActivity : AppCompatActivity() {
     private var zoomModeBtn: TextView? = null
     private var currentPlayingItem: MediaContent? = null
     private var isFullscreen = false
-    // Default ZOOM in fullscreen removes top/bottom black letterbox bars without stretching faces
+    // ZOOM removes top/bottom black letterbox bars in fullscreen without stretching faces
     private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-    private var cinemaColorBoost = true
+    private var cinemaColorBoost = false
     private var streamRecoveryAttempts = 0
     private var lastRecoveryTimeMs = 0L
 
@@ -1816,10 +1815,11 @@ class MainActivity : AppCompatActivity() {
         }
         playerContainer = box
 
-        // Inflate XML PlayerView with app:surface_type="surface_view" for direct hardware TV picture engine
-        val pv = (LayoutInflater.from(this).inflate(R.layout.view_cinema_player, box, false) as PlayerView).apply {
+        // Direct Media3 PlayerView defaults to SurfaceView (hardware TV display scaler & HDR plane)
+        val pv = PlayerView(this).apply {
             useController = true
             keepScreenOn = true
+            setShutterBackgroundColor(Color.BLACK)
             resizeMode = if (isFullscreen) currentResizeMode else AspectRatioFrameLayout.RESIZE_MODE_FIT
             player = this@MainActivity.player
         }
@@ -1853,11 +1853,11 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val pictureBtn = makePlayerPillButton(if (cinemaColorBoost) "✨ Cinema" else "Natural") { view ->
+        val pictureBtn = makePlayerPillButton(if (cinemaColorBoost) "✨ Vivid" else "🎬 HDR") { view ->
             cinemaColorBoost = !cinemaColorBoost
-            (view as TextView).text = if (cinemaColorBoost) "✨ Cinema" else "Natural"
+            (view as TextView).text = if (cinemaColorBoost) "✨ Vivid" else "🎬 HDR"
             playerView?.let { applyCinemaPictureBoost(it) }
-            toast(if (cinemaColorBoost) "Cinema HDR Color Boost ON" else "Natural Color Mode")
+            toast(if (cinemaColorBoost) "Vivid Contrast Boost ON" else "Native Hardware HDR Mode")
         }
         val audioBtn = makePlayerPillButton("🔊 Audio") {
             showTrackSelectionDialog(C.TRACK_TYPE_AUDIO, "Select Audio Language")
@@ -1910,7 +1910,6 @@ class MainActivity : AppCompatActivity() {
             surface.setSecure(false)
         }
         if (cinemaColorBoost) {
-            // Punchy Netflix/Hotstar-like contrast (1.12x), deep blacks, and rich saturation (1.18x)
             val contrast = 1.12f
             val translate = (-0.5f * contrast + 0.5f) * 255f
             val contrastMatrix = ColorMatrix(
@@ -1926,6 +1925,7 @@ class MainActivity : AppCompatActivity() {
             val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(contrastMatrix) }
             pv.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
         } else {
+            // Pure hardware SurfaceView passthrough so Android TV's own HDR/Picture engine runs natively
             pv.setLayerType(View.LAYER_TYPE_NONE, null)
         }
     }
@@ -2087,7 +2087,7 @@ class MainActivity : AppCompatActivity() {
         if (enable) {
             (box.parent as? ViewGroup)?.removeView(box)
             box.setBackgroundColor(Color.BLACK)
-            // Edge-to-edge full TV screen (ZOOM removes black bars without stretching faces)
+            // Edge-to-edge full TV screen (ZOOM removes top/bottom black bars without stretching faces)
             playerView?.resizeMode = currentResizeMode
             zoomModeBtn?.text = resizeLabel(currentResizeMode)
             fullscreenContainer.removeAllViews()

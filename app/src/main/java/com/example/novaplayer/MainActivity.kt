@@ -8,6 +8,9 @@ import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -21,6 +24,8 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Rational
 import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -100,9 +105,12 @@ class MainActivity : AppCompatActivity() {
     private var miniCloseBtn: TextView? = null
     private var topFullscreenBtn: TextView? = null
     private var playerFullscreenBtn: TextView? = null
+    private var zoomModeBtn: TextView? = null
     private var currentPlayingItem: MediaContent? = null
     private var isFullscreen = false
-    private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    // Default ZOOM in fullscreen removes top/bottom black letterbox bars without stretching faces
+    private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    private var cinemaColorBoost = true
     private var streamRecoveryAttempts = 0
     private var lastRecoveryTimeMs = 0L
 
@@ -195,13 +203,12 @@ class MainActivity : AppCompatActivity() {
             .setReadTimeoutMs(30000)
         httpDataSourceFactory = httpFactory
 
-        // Deep Cinema Buffer (30s–120s) so movies never freeze or stall on range requests
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                30_000, // Min buffer 30 sec
-                120_000, // Max buffer 2 min
-                2_000, // Start playback after 2 sec
-                4_000 // Resume after rebuffer 4 sec
+                30_000,
+                120_000,
+                2_000,
+                4_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -260,7 +267,6 @@ class MainActivity : AppCompatActivity() {
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
-                        // Silent background recovery (no screen toast, cooldown prevents loops)
                         if (isRecoverableIo && portal != null && item != null && streamRecoveryAttempts < 3 && (now - lastRecoveryTimeMs) > 4000L) {
                             streamRecoveryAttempts++
                             lastRecoveryTimeMs = now
@@ -1810,14 +1816,16 @@ class MainActivity : AppCompatActivity() {
         }
         playerContainer = box
 
-        val pv = PlayerView(this).apply {
+        // Inflate XML PlayerView with app:surface_type="surface_view" for direct hardware TV picture engine
+        val pv = (LayoutInflater.from(this).inflate(R.layout.view_cinema_player, box, false) as PlayerView).apply {
             useController = true
             keepScreenOn = true
-            resizeMode = currentResizeMode
+            resizeMode = if (isFullscreen) currentResizeMode else AspectRatioFrameLayout.RESIZE_MODE_FIT
             player = this@MainActivity.player
         }
         playerView = pv
         box.addView(pv, matchParams())
+        applyCinemaPictureBoost(pv)
 
         val closeBtn = TextView(this).apply {
             text = "✕"
@@ -1845,29 +1853,38 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        val pictureBtn = makePlayerPillButton(if (cinemaColorBoost) "✨ Cinema" else "Natural") { view ->
+            cinemaColorBoost = !cinemaColorBoost
+            (view as TextView).text = if (cinemaColorBoost) "✨ Cinema" else "Natural"
+            playerView?.let { applyCinemaPictureBoost(it) }
+            toast(if (cinemaColorBoost) "Cinema HDR Color Boost ON" else "Natural Color Mode")
+        }
         val audioBtn = makePlayerPillButton("🔊 Audio") {
             showTrackSelectionDialog(C.TRACK_TYPE_AUDIO, "Select Audio Language")
         }
         val subBtn = makePlayerPillButton("💬 Sub") {
             showTrackSelectionDialog(C.TRACK_TYPE_TEXT, "Select Subtitles")
         }
-        val zoomBtn = makePlayerPillButton(resizeLabel(currentResizeMode)) { view ->
+        val zBtn = makePlayerPillButton(resizeLabel(currentResizeMode)) { view ->
             currentResizeMode = when (currentResizeMode) {
-                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                else -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             }
             playerView?.resizeMode = currentResizeMode
             (view as TextView).text = resizeLabel(currentResizeMode)
         }
+        zoomModeBtn = zBtn
+
         val fsBtn = makePlayerPillButton(if (isFullscreen) "🗗 Small" else "⛶ Full") {
             toggleFullscreen(!isFullscreen)
         }
         playerFullscreenBtn = fsBtn
 
+        rightControls.addView(pictureBtn, pillMargin())
         rightControls.addView(audioBtn, pillMargin())
         rightControls.addView(subBtn, pillMargin())
-        rightControls.addView(zoomBtn, pillMargin())
+        rightControls.addView(zBtn, pillMargin())
         rightControls.addView(fsBtn)
 
         box.addView(rightControls, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
@@ -1887,21 +1904,47 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
+    private fun applyCinemaPictureBoost(pv: PlayerView) {
+        val surface = pv.videoSurfaceView
+        if (surface is SurfaceView && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            surface.setSecure(false)
+        }
+        if (cinemaColorBoost) {
+            // Punchy Netflix/Hotstar-like contrast (1.12x), deep blacks, and rich saturation (1.18x)
+            val contrast = 1.12f
+            val translate = (-0.5f * contrast + 0.5f) * 255f
+            val contrastMatrix = ColorMatrix(
+                floatArrayOf(
+                    contrast, 0f, 0f, 0f, translate,
+                    0f, contrast, 0f, 0f, translate,
+                    0f, 0f, contrast, 0f, translate,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            val satMatrix = ColorMatrix().apply { setSaturation(1.18f) }
+            contrastMatrix.postConcat(satMatrix)
+            val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(contrastMatrix) }
+            pv.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        } else {
+            pv.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+    }
+
     private fun makePlayerPillButton(label: String, onClick: (View) -> Unit) = TextView(this).apply {
         text = label
-        textSize = 12f
+        textSize = 11.5f
         setTypeface(null, Typeface.BOLD)
         setTextColor(Color.WHITE)
         isFocusable = true
         background = focusableGlassCardBg(8)
-        setPadding(dp(10), dp(6), dp(10), dp(6))
+        setPadding(dp(9), dp(6), dp(9), dp(6))
         setOnClickListener { onClick(this) }
     }
 
     private fun pillMargin() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
-    ).apply { rightMargin = dp(6) }
+    ).apply { rightMargin = dp(5) }
 
     private fun showTrackSelectionDialog(trackType: Int, dialogTitle: String) {
         val exo = player ?: return
@@ -2044,6 +2087,9 @@ class MainActivity : AppCompatActivity() {
         if (enable) {
             (box.parent as? ViewGroup)?.removeView(box)
             box.setBackgroundColor(Color.BLACK)
+            // Edge-to-edge full TV screen (ZOOM removes black bars without stretching faces)
+            playerView?.resizeMode = currentResizeMode
+            zoomModeBtn?.text = resizeLabel(currentResizeMode)
             fullscreenContainer.removeAllViews()
             fullscreenContainer.addView(box, matchParams())
             fullscreenContainer.visibility = View.VISIBLE
@@ -2179,7 +2225,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = borderedBg(cCard, cBorder, 16, 1)
         }
-        playerCard.addView(makePlayerChoiceRow("Media3 Cinema HDR (Tunneled)", "▶", !store.useVlcPlayer) {
+        playerCard.addView(makePlayerChoiceRow("Media3 Cinema HDR (SurfaceView)", "▶", !store.useVlcPlayer) {
             store.useVlcPlayer = false
             renderScreen()
         })

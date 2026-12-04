@@ -32,6 +32,32 @@ class PortalClient {
     private var sessionCookie: String = ""
     private var refererUrl: String = ""
 
+    fun getPlaybackHeaders(portal: PortalProfile): Map<String, String> {
+        val headers = mutableMapOf<String, String>()
+        if (portal.type == PortalType.STALKER) {
+            headers["User-Agent"] = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3"
+            headers["X-User-Agent"] = "Model: MAG250; Link: WiFi"
+            if (refererUrl.isNotBlank()) {
+                headers["Referer"] = refererUrl
+            }
+            val cookieParts = mutableListOf<String>()
+            if (portal.mac.isNotBlank()) {
+                cookieParts.add("mac=${portal.mac.trim().lowercase(Locale.US)}")
+                cookieParts.add("stb_lang=en")
+                cookieParts.add("timezone=Asia/Kolkata")
+            }
+            if (sessionCookie.isNotBlank()) {
+                cookieParts.add(sessionCookie)
+            }
+            if (cookieParts.isNotEmpty()) {
+                headers["Cookie"] = cookieParts.joinToString("; ")
+            }
+        } else {
+            headers["User-Agent"] = "IPTVSmartersPro"
+        }
+        return headers
+    }
+
     fun verifyAndConnect(portal: PortalProfile): String {
         stalkerToken = ""
         resolvedPortalEndpoint = ""
@@ -213,12 +239,12 @@ class PortalClient {
         return emptyList()
     }
 
-    fun resolvePlayableUrl(portal: PortalProfile, item: MediaContent): String {
+    fun resolvePlayableUrl(portal: PortalProfile, item: MediaContent, forceNewToken: Boolean = false): String {
         if (item.streamUrl.startsWith("http://", true) || item.streamUrl.startsWith("https://", true)) {
             if (portal.type != PortalType.STALKER) return item.streamUrl
         }
         if (portal.type == PortalType.STALKER) {
-            ensureStalkerToken(portal, forceRefresh = false)
+            ensureStalkerToken(portal, forceRefresh = forceNewToken)
             val typeParam = when (item.section) {
                 ContentSection.LIVE -> "itv"
                 ContentSection.VOD -> "vod"
@@ -503,7 +529,6 @@ class PortalClient {
         val sep = if (ep.contains("?")) "&" else "?"
         val firstRes = rawRequest("$ep$sep$query&JsHttpRequest=1-xml", portal.mac, stalkerToken)
 
-        // If Stalker server expired token and returned plain-text "Authorization failed", refresh token & retry automatically
         if (isAuthErrorResponse(firstRes)) {
             ensureStalkerToken(portal, forceRefresh = true)
             val refreshedEp = resolvedPortalEndpoint.ifBlank { ep }

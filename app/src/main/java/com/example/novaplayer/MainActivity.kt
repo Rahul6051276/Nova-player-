@@ -41,6 +41,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -92,6 +93,7 @@ class MainActivity : AppCompatActivity() {
 
     // Player state
     private var player: ExoPlayer? = null
+    private var httpDataSourceFactory: DefaultHttpDataSource.Factory? = null
     private var playerContainer: FrameLayout? = null
     private var playerView: PlayerView? = null
     private var playerSpinner: ProgressBar? = null
@@ -102,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var isFullscreen = false
     private var currentResizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
     private var streamRecoveryAttempts = 0
+    private var lastRecoveryTimeMs = 0L
 
     // Root views
     private lateinit var rootFrame: FrameLayout
@@ -189,7 +192,19 @@ class MainActivity : AppCompatActivity() {
             .setUserAgent("Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(25000)
+            .setReadTimeoutMs(30000)
+        httpDataSourceFactory = httpFactory
+
+        // Deep Cinema Buffer (30s–120s) so movies never freeze or stall on range requests
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                30_000, // Min buffer 30 sec
+                120_000, // Max buffer 2 min
+                2_000, // Start playback after 2 sec
+                4_000 // Resume after rebuffer 4 sec
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
         val renderersFactory = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true)
@@ -208,6 +223,7 @@ class MainActivity : AppCompatActivity() {
 
         player = ExoPlayer.Builder(this, renderersFactory)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setAudioAttributes(movieAudioAttrs, true)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
@@ -237,18 +253,19 @@ class MainActivity : AppCompatActivity() {
                         val portal = activePortal
                         val item = currentPlayingItem
                         val resumePos = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+                        val now = System.currentTimeMillis()
 
-                        // Auto-refresh expired Stalker/IPTV stream links & resume from exact timestamp
                         val isRecoverableIo = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
-                        if (isRecoverableIo && portal != null && item != null && streamRecoveryAttempts < 2) {
+                        // Silent background recovery (no screen toast, cooldown prevents loops)
+                        if (isRecoverableIo && portal != null && item != null && streamRecoveryAttempts < 3 && (now - lastRecoveryTimeMs) > 4000L) {
                             streamRecoveryAttempts++
+                            lastRecoveryTimeMs = now
                             playerSpinner?.visibility = View.VISIBLE
-                            toast("Refreshing stream link...")
-                            recoverStreamPlayback(portal, item, resumePos)
+                            recoverStreamPlayback(portal, item, resumePos, forceNewToken = (streamRecoveryAttempts >= 2))
                             return
                         }
 
@@ -260,16 +277,17 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun recoverStreamPlayback(portal: PortalProfile, item: MediaContent, resumePosMs: Long) {
+    private fun recoverStreamPlayback(portal: PortalProfile, item: MediaContent, resumePosMs: Long, forceNewToken: Boolean) {
         thread {
             try {
-                val freshUrl = client.resolvePlayableUrl(portal, item)
+                val freshUrl = client.resolvePlayableUrl(portal, item, forceNewToken = forceNewToken)
+                val headers = client.getPlaybackHeaders(portal)
                 runOnUiThread {
                     if (freshUrl.isBlank()) {
                         playerSpinner?.visibility = View.GONE
-                        toast("Stream link expired")
                         return@runOnUiThread
                     }
+                    httpDataSourceFactory?.setDefaultRequestProperties(headers)
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     playerView?.keepScreenOn = true
                     player?.apply {
@@ -285,7 +303,6 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     playerSpinner?.visibility = View.GONE
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    toast("Could not refresh stream link")
                 }
             }
         }
@@ -1959,6 +1976,7 @@ class MainActivity : AppCompatActivity() {
     private fun playMediaItem(portal: PortalProfile, item: MediaContent) {
         currentPlayingItem = item
         streamRecoveryAttempts = 0
+        lastRecoveryTimeMs = 0L
         store.addContinueWatching(portal.id, item)
 
         playerContainer?.visibility = View.VISIBLE
@@ -1967,7 +1985,8 @@ class MainActivity : AppCompatActivity() {
 
         thread {
             try {
-                val finalUrl = client.resolvePlayableUrl(portal, item)
+                val finalUrl = client.resolvePlayableUrl(portal, item, forceNewToken = false)
+                val headers = client.getPlaybackHeaders(portal)
                 runOnUiThread {
                     if (finalUrl.isBlank()) {
                         playerSpinner?.visibility = View.GONE
@@ -1978,6 +1997,7 @@ class MainActivity : AppCompatActivity() {
                         playerSpinner?.visibility = View.GONE
                         launchVlcPlayer(finalUrl, item.name)
                     } else {
+                        httpDataSourceFactory?.setDefaultRequestProperties(headers)
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         playerView?.keepScreenOn = true
                         player?.apply {
